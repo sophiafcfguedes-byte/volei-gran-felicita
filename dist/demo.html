@@ -1777,7 +1777,7 @@ function mostraVaqPopup() {
   const d = document.createElement('div');
   d.id = 'vaq-pop';
   d.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
-  d.innerHTML = `<div role="dialog" aria-modal="true" aria-labelledby="vaq-pop-t" style="background:var(--surface,#fff);color:var(--text,#111);border-radius:16px;max-width:380px;width:100%;padding:20px;box-shadow:0 10px 40px rgba(0,0,0,.3)"><h2 id="vaq-pop-t" style="margin:0 0 10px">Pagamento não realizado</h2><p style="margin:0 0 18px;line-height:1.45">${vaqPopup}</p><button class="btn btn-primary" style="width:100%" id="vaq-pop-x">Fechar</button></div>`;
+  d.innerHTML = `<div role="dialog" aria-modal="true" aria-labelledby="vaq-pop-t" style="background:var(--surface,#fff);color:var(--text,#111);border-radius:16px;max-width:380px;width:100%;padding:20px;box-shadow:0 10px 40px rgba(0,0,0,.3)"><h2 id="vaq-pop-t" style="margin:0 0 18px;line-height:1.35;text-align:center">PAGAMENTO AINDA NÃO REALIZADO, VOCÊ NÃO PODERÁ FAZER CHECK IN</h2><button class="btn btn-primary" style="width:100%" id="vaq-pop-x">Fechar</button></div>`;
   document.body.appendChild(d);
   document.getElementById('vaq-pop-x').onclick = () => d.remove();
 }
