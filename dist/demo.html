@@ -638,6 +638,13 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
     if (e && cpf && !e.cpf) e.cpf = cpf;
     return !!e;
   };
+  /* Nomes de quem pagou que um admin já aprovou (ex.: Pix pela empresa "Trufaria"): valem automático nos meses seguintes. */
+  const lembraPagador = (s, keys, nome) => {
+    nome = String(nome || '').trim(); if (!nome) return;
+    s.pagadores ||= {};
+    for (const k of keys.filter(Boolean)) { const l = s.pagadores[k] ||= []; if (!l.some(x => fold(x) === fold(nome))) l.push(nome); s.pagadores[k] = l.slice(-5); }
+  };
+  const pagadoresDe = (s, keys) => keys.flatMap(k => ((s.pagadores || {})[k] || []));
   const pagou = (s, pid, mk) => !!(s.pag && s.pag[mk] && s.pag[mk][pid] && s.pag[mk][pid].st === 'ok');
   const cpfOk = d => {
     if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return false;
@@ -891,6 +898,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
         s.pag ||= {}; s.pag[mk] ||= {};
         const cur = s.pag[mk][a.pid] || { ts: now };
         s.pag[mk][a.pid] = Object.assign(cur, a.type === 'pagAprovar' ? { st: 'ok', why: '', okTs: now } : { st: 'recusado', why: String(a.why || 'Comprovante recusado pela comissão.').slice(0, 200) });
+        if (a.type === 'pagAprovar') lembraPagador(s, [a.pid], cur.pagador);
         return ok;
       }
       case 'vaquinhaAte': { const p = pm[a.id]; if (p && !p.guest) p.caixinhaAte = /^\d{4}-\d{2}$/.test(a.month || '') ? a.month : ''; return ok; }
@@ -918,7 +926,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
         const e = ((s.pagGuests || {})[a.month] || {})[a.key];
         if (!e) return fail('Comprovante não encontrado.');
         e.st = a.st === 'ok' ? 'ok' : 'recusado';
-        if (e.st === 'ok') e.okTs = now;
+        if (e.st === 'ok') { e.okTs = now; lembraPagador(s, ['g:' + a.key, e.by], e.pagador); }
         if (e.st === 'ok' && !(e.valor >= 5)) e.valor = 5;
         /* Aprovado: quem estava esperando esse comprovante entra na lista do jogo em que foi adicionado. */
         for (const [gid, g] of Object.entries(s.games || {})) {
@@ -1207,7 +1215,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
     const settings = Object.assign({}, s.settings, { schedule: (s.settings.schedule || []).filter(g => !g.private || priv) });
     const bans = (s.bans || []).filter(b => (!b.private || priv) && b.pid === meId); // cada um só recebe a própria suspensão
     delete settings.moradores;
-    return Object.assign({}, s, { players, games, settings, bans, pag: (() => { const o = {}; for (const [mk, m] of Object.entries(s.pag || {})) if (m[meId]) o[mk] = { [meId]: { st: m[meId].st, why: m[meId].why || '', ts: m[meId].ts } }; return o; })(), suggestions: [], history: (s.history || []).filter(x => !x.private || priv).slice(0, 3), churras: churrasView(s, meId, false), caixaV: caixaView(s), pagGuests: undefined, caixa: undefined, reservas: undefined, portaria: portaria(s, games), acessos: undefined, acessoReq: undefined, agenda: agenda(s, 0, priv) });
+    return Object.assign({}, s, { players, games, settings, bans, pag: (() => { const o = {}; for (const [mk, m] of Object.entries(s.pag || {})) if (m[meId]) o[mk] = { [meId]: { st: m[meId].st, why: m[meId].why || '', ts: m[meId].ts } }; return o; })(), suggestions: [], history: (s.history || []).filter(x => !x.private || priv).slice(0, 3), churras: churrasView(s, meId, false), caixaV: caixaView(s), pagGuests: undefined, pagadores: undefined, caixa: undefined, reservas: undefined, portaria: portaria(s, games), acessos: undefined, acessoReq: undefined, agenda: agenda(s, 0, priv) });
   }
 
   /* Texto das listas abertas (só jogos públicos) — para o robô do WhatsApp. */
@@ -1291,7 +1299,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
     return { games: out };
   }
 
-  return { juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
+  return { pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
 });
 
 </script>
