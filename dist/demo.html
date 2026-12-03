@@ -1788,6 +1788,7 @@ function renderLogin() {
 /* Férias: tela de indisponível por cima de tudo (admin pode fechar pra mexer no app). */
 function mostraPausa() {
   if (!LG.pausado(Date.now())) { const o = document.getElementById('pausa-pop'); if (o) o.remove(); return; }
+  if (isAdmin) { const o = document.getElementById('pausa-pop'); if (o) o.remove(); return; } /* admin não vê */
   if (document.getElementById('pausa-pop') || window.__pausaFechada) return;
   const d = document.createElement('div');
   d.id = 'pausa-pop';
