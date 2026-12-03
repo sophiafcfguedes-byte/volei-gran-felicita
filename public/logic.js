@@ -336,6 +336,9 @@
     s.pagadores ||= {};
     for (const k of keys.filter(Boolean)) { const l = s.pagadores[k] ||= []; if (!l.some(x => fold(x) === fold(nome))) l.push(nome); s.pagadores[k] = l.slice(-5); }
   };
+  /* Férias: app indisponível até 03/01/2027 (abre a lista do dia 04). */
+  const PAUSA_ATE = Date.parse('2027-01-03T00:00:00-03:00');
+  const pausado = now => (now || Date.now()) < PAUSA_ATE;
   const pagadoresDe = (s, keys) => keys.flatMap(k => ((s.pagadores || {})[k] || []));
   const pagou = (s, pid, mk) => !!(s.pag && s.pag[mk] && s.pag[mk][pid] && s.pag[mk][pid].st === 'ok');
   const cpfOk = d => {
@@ -665,6 +668,7 @@
 
     switch (a.type) {
       case 'join': {
+        if (pausado(now) && !admin) return fail('App indisponível. Voltaremos a ter vôlei no dia 04/01.');
         const p = pm[a.pid];
         if (!p) return fail('Jogador não encontrado.');
         if (!p.guest && !canSee(meta, p)) return fail(`${p.name} não tem a bolinha desse jogo.`);
@@ -729,6 +733,7 @@
         return ok;
       }
       case 'addGuest': {
+        if (pausado(now) && !admin) return fail('App indisponível. Voltaremos a ter vôlei no dia 04/01.');
         if (lk.reason === 'closed' || locked) return fail(lockMsg);
         /* Jogo fechado (quarta): convidado vira pedido e só entra na lista quando um admin aprovar. */
         if (!meta.guests && !admin && !juHoje(me, now)) {
@@ -947,6 +952,7 @@
   const quartaCancelada = (v, d) => !!(v && v.current && v.frozen && d.confirmed.length < MIN_QUARTA);
   function avisos(s, now) {
     now = now || Date.now();
+    if (pausado(now)) return []; /* férias: robô não manda nada */
     const pm = playerMap(s), out = [];
     for (const g of Object.values(s.games).sort((a, b) => a.meta.startAt - b.meta.startAt)) {
       const nm = id => (pm[id] ? pm[id].name : '?'); /* no grupo: só o nome, sem quem convidou */
@@ -991,5 +997,5 @@
     return { games: out };
   }
 
-  return { pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
+  return { pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
 });

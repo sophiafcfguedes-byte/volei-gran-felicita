@@ -64,7 +64,7 @@ setInterval(syncReservas, 30 * 60000);
 /* 17h (lista fechada): libera na portaria quem vai jogar e não mora no condomínio. Admin pode pedir na hora. */
 let acessoBusy = false;
 async function syncAcessos() {
-  if (acessoBusy) return;
+  if (acessoBusy || L.pausado(Date.now())) return; /* férias: não libera portaria */
   const cfg = VDS.readConfig();
   if (!cfg || !cfg.user || !cfg.pass) return;
   const now = Date.now();

@@ -467,6 +467,7 @@ function listText() {
 /* ---------- Render ---------- */
 function render() {
   if (!S) return;
+  setTimeout(mostraPausa, 0);
   setTimeout(mostraVaqPopup, 0);
   const keep = {};
   document.querySelectorAll('#main input[id], #main select[id], #main textarea[id]').forEach(el => { if (el.type !== 'checkbox' && el.type !== 'file') keep[el.id] = el.value; });
@@ -781,9 +782,20 @@ function renderLogin() {
 }
 
 /* Aviso de pagamento pendente: pop-up no meio da tela, uma vez a cada vez que o app é aberto. */
+/* Férias: tela de indisponível por cima de tudo (admin pode fechar pra mexer no app). */
+function mostraPausa() {
+  if (!LG.pausado(Date.now())) { const o = document.getElementById('pausa-pop'); if (o) o.remove(); return; }
+  if (document.getElementById('pausa-pop') || window.__pausaFechada) return;
+  const d = document.createElement('div');
+  d.id = 'pausa-pop';
+  d.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px';
+  d.innerHTML = `<div role="dialog" aria-modal="true" style="background:var(--surface,#fff);color:var(--text,#111);border-radius:16px;max-width:380px;width:100%;padding:24px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.3)"><div style="font-size:40px">🏐</div><h2 style="margin:8px 0 10px">App indisponível</h2><p style="margin:0;line-height:1.45">Voltaremos a ter vôlei no dia <b>04/01</b>.</p>${isAdmin ? '<button class="btn btn-ghost" style="width:100%;margin-top:18px" id="pausa-x">Fechar (admin)</button>' : ''}</div>`;
+  document.body.appendChild(d);
+  const x = document.getElementById('pausa-x'); if (x) x.onclick = () => { window.__pausaFechada = true; d.remove(); };
+}
 let vaqPopup = '', vaqPopupVisto = false;
 function mostraVaqPopup() {
-  if (vaqPopupVisto || !vaqPopup || document.getElementById('vaq-pop')) return;
+  if (vaqPopupVisto || !vaqPopup || document.getElementById('vaq-pop') || LG.pausado(Date.now())) return;
   vaqPopupVisto = true;
   const d = document.createElement('div');
   d.id = 'vaq-pop';
