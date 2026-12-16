@@ -816,7 +816,7 @@ function renderCaixinha() {
       <div class="field"><label for="cx-desc">Com o que foi</label><input type="text" id="cx-desc" maxlength="80" placeholder="Ex.: bola nova"></div>
       <div class="grid2"><div class="field"><label for="cx-val">Valor (R$)</label><input type="text" id="cx-val" inputmode="numeric" placeholder="0,00"></div>
       <div class="field"><label for="cx-tipo">Tipo</label><select id="cx-tipo"><option value="gasto">Gasto</option><option value="entrada">Entrada</option></select></div></div>
-      <div class="field"><label for="cx-file">Comprovante (opcional)</label><input type="file" id="cx-file" accept="image/*,application/pdf"></div>
+      <div class="field"><label for="cxg-file">Comprovante (opcional)</label><input type="file" id="cxg-file" accept="image/*,application/pdf"></div>
       <button class="btn btn-primary" data-act="caixa-add">Lançar</button></div>
     <div class="card"><h2>Acertar saldo</h2><p class="hint">Use se o saldo do app estiver diferente da conta. A partir daí ele continua somando sozinho.</p>
       <div class="field"><label for="cx-saldo">Saldo correto (R$)</label><input type="text" id="cx-saldo" inputmode="numeric" placeholder="0,00"></div>
@@ -1162,7 +1162,7 @@ document.addEventListener('click', async e => {
     }
     case 'punir': return act({ type: 'punir', name: val('pun-name') }, 'Pronto: impedido no próximo jogo.', ['pun-name']);
     case 'caixa-saldo': return act({ type: 'caixaSaldo', valor: val('cx-saldo') }, 'Saldo acertado.', ['cx-saldo']);
-    case 'caixa-add': { const fe = document.getElementById('cx-file'), f = fe && fe.files && fe.files[0];
+    case 'caixa-add': { const fe = document.getElementById('cxg-file'), f = fe && fe.files && fe.files[0];
       return act({ type: 'caixaAdd', desc: val('cx-desc'), valor: val('cx-val'), tipo: val('cx-tipo') }, 'Lançado.', ['cx-desc', 'cx-val']).then(ok => { if (ok && f && RAW.caixaV && RAW.caixaV.lanc[0]) cxAnexar(RAW.caixaV.lanc[0].id, f); }); }
     case 'checkin': return setIn(me, true);
     case 'desistir': return setIn(me, false);
