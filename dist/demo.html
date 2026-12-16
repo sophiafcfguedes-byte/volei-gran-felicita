@@ -1793,9 +1793,9 @@ function mostraPausa() {
   const d = document.createElement('div');
   d.id = 'pausa-pop';
   d.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px';
-  d.innerHTML = `<div role="dialog" aria-modal="true" style="background:var(--surface,#fff);color:var(--text,#111);border-radius:16px;max-width:380px;width:100%;padding:24px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.3)"><div style="font-size:40px">🏐</div><h2 style="margin:8px 0 10px">App indisponível</h2><p style="margin:0;line-height:1.45">Voltaremos a ter vôlei no dia <b>04/01</b>.</p>${isAdmin ? '<button class="btn btn-ghost" style="width:100%;margin-top:18px" id="pausa-x">Fechar (admin)</button>' : ''}</div>`;
+  d.innerHTML = `<div role="dialog" aria-modal="true" style="background:var(--surface,#fff);color:var(--text,#111);border-radius:16px;max-width:380px;width:100%;padding:24px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.3)"><div style="font-size:40px">🏐</div><h2 style="margin:8px 0 10px">App indisponível</h2><p style="margin:0;line-height:1.45">Voltaremos a ter vôlei no dia <b>04/01</b>.</p><details style="margin-top:18px;text-align:left"><summary class="hint" style="cursor:pointer;text-align:center">Entrar como admin</summary><div class="field" style="margin-top:8px"><label for="pausa-pw">Senha de admin</label><input type="password" id="pausa-pw" autocomplete="current-password"></div><button class="btn btn-primary" style="width:100%" id="pausa-login">Entrar</button></details></div>`;
   document.body.appendChild(d);
-  const x = document.getElementById('pausa-x'); if (x) x.onclick = () => { window.__pausaFechada = true; d.remove(); };
+  document.getElementById('pausa-login').onclick = () => act({ type: 'login', password: document.getElementById('pausa-pw').value }, 'Você entrou como admin.');
 }
 let vaqPopup = '', vaqPopupVisto = false;
 function mostraVaqPopup() {
