@@ -366,8 +366,8 @@
     s.pagadores ||= {};
     for (const k of keys.filter(Boolean)) { const l = s.pagadores[k] ||= []; if (!l.some(x => fold(x) === fold(nome))) l.push(nome); s.pagadores[k] = l.slice(-5); }
   };
-  /* Férias: app indisponível até 03/01/2027 (abre a lista do dia 04). */
-  const PAUSA_ATE = Date.parse('2027-01-03T00:00:00-03:00');
+  /* Férias: app e robô parados até 02/01/2027. */
+  const PAUSA_ATE = Date.parse('2027-01-02T00:00:00-03:00');
   const pausado = now => (now || Date.now()) < PAUSA_ATE;
   const pagadoresDe = (s, keys) => keys.flatMap(k => ((s.pagadores || {})[k] || []));
   const pagou = (s, pid, mk) => !!(s.pag && s.pag[mk] && s.pag[mk][pid] && s.pag[mk][pid].st === 'ok');
