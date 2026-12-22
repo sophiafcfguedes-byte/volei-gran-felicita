@@ -10,9 +10,10 @@ const atd = { sock: null, buf: new Map(), pausa: new Map(), meus: new Set() };
 function atdTexto(m) {
   for (let i = 0; i < 4 && m; i++) { const w = m.ephemeralMessage || m.viewOnceMessage || m.viewOnceMessageV2 || m.deviceSentMessage || m.documentWithCaptionMessage; if (!w) break; m = w.message; }
   if (!m) return null;
+  const foto = m.imageMessage || m.documentMessage ? '[mandou uma foto ou arquivo]' : '';
   const t = m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || m.documentMessage?.caption;
-  if (t) return t;
-  return m.audioMessage || m.imageMessage || m.videoMessage || m.documentMessage ? '' : null; // reação, figurinha etc.: ignora
+  if (t || foto) return [foto, t].filter(Boolean).join(' ');
+  return m.audioMessage || m.videoMessage ? '' : null; // reação, figurinha etc.: ignora
 }
 async function atdResponde(jid) {
   const b = atd.buf.get(jid); atd.buf.delete(jid);

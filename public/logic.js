@@ -321,6 +321,10 @@
   const liberadoVaquinha = (p, mk) => !!p.caixinha && (!p.caixinhaAte || (mk || monthKey(Date.now())) < p.caixinhaAte);
   const pagaVaquinha = (p, mk) => !!p && !p.guest && !p.morador && !p.fixed && !liberadoVaquinha(p, mk);
   const devePagarVaquinha = (p, meta) => !!meta && pagaVaquinha(p, monthKey(meta.startAt)) && meta.id >= VAQUINHA_DESDE;
+  /* Regra de 2027: cadastro novo (tem a data em "desde") que não é morador nem comissão paga por jogo, ou o mês inteiro.
+     porMes: null = valor do mês ainda não definido pela comissão. */
+  const REGRA_NOVOS = { desde: '2027-01-01', porJogo: 5, porMes: null };
+  const cadastroNovo = p => !!(p && p.desde);
   /* Convidado pagou no mês: pelo nome ou pelo CPF (o CPF fica guardado na primeira vez que ele entra). */
   const pagouConvidado = (s, name, mk, cpf) => {
     const m = (s.pagGuests || {})[mk] || {};
@@ -437,7 +441,7 @@
         let p = s.players.find(x => x.name.toLowerCase() === name.toLowerCase());
         if (p && !p.guest) return fail(`Já tem alguém chamado ${p.name}. Procure na lista, ou use um sobrenome.`);
         if (p) { p.guest = false; p.gender = a.gender; }
-        else { p = { id: newId(s, 'p'), name, gender: a.gender, skill: 2.5, paid: false, guest: false, fixed: false, priv: false, photo: null, freq: 0 }; s.players.push(p); }
+        else { p = { id: newId(s, 'p'), name, gender: a.gender, skill: 2.5, paid: false, guest: false, fixed: false, priv: false, photo: null, freq: 0, desde: now }; s.players.push(p); }
         return { ok: true, id: p.id };
       }
       case 'photo': {
@@ -467,7 +471,7 @@
           const name = cleanName(m ? m[1] : line);
           if (name.length < 2) continue;
           if (s.players.some(x => x.name.toLowerCase() === name.toLowerCase())) { skipped++; continue; }
-          s.players.push({ id: newId(s, 'p'), name, gender: a.gender, skill: m && m[2] ? clampSkill(m[2]) : 2.5, paid: false, guest: false, fixed: false, priv: !!a.priv, photo: null, freq: 0 });
+          s.players.push({ id: newId(s, 'p'), name, gender: a.gender, skill: m && m[2] ? clampSkill(m[2]) : 2.5, paid: false, guest: false, fixed: false, priv: !!a.priv, photo: null, freq: 0, desde: now });
           added++;
         }
         return { ok: true, added, skipped };
@@ -479,7 +483,7 @@
         if (dup) return fail(`Já existe alguém chamado ${dup.name}.`);
         let p = a.id ? pm[a.id] : null;
         if (p && p.name !== name) s.audit = (s.audit || []).concat({ ts: now, act: 'renomeado', pid: p.id, antes: p.name, name }).slice(-200);
-        if (!p) { p = { id: newId(s, 'p'), photo: null, freq: 0, fixed: false, priv: false }; s.players.push(p); }
+        if (!p) { p = { id: newId(s, 'p'), photo: null, freq: 0, fixed: false, priv: false, desde: now }; s.players.push(p); }
         Object.assign(p, { name, gender: a.gender || p.gender || '', skill: clampSkill(a.skill), paid: !!a.paid, guest: !!a.guest });
         if (a.age !== undefined) p.age = Math.max(0, Math.min(4, Math.round(Number(a.age) || 0)));
         if (a.fixed !== undefined) p.fixed = !!a.fixed && !p.guest;
@@ -997,5 +1001,5 @@
     return { games: out };
   }
 
-  return { pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
+  return { REGRA_NOVOS, cadastroNovo, pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
 });
