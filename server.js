@@ -9,6 +9,7 @@ const Auth = require('./lib/auth.js');
 const VDS = require('./lib/vds.js');
 const Comprovante = require('./lib/comprovante.js');
 const Push = require('./lib/push.js');
+const Atendente = require('./lib/atendente.js');
 const UPLOADS = process.env.UPLOADS_DIR || path.join(__dirname, 'uploads');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -246,6 +247,14 @@ http.createServer(async (req, res) => {
       return send(res, 200, JSON.stringify({ ok: Push.addSub(sub, isAdmin(req)) }), 'application/json');
     }
     if (url.pathname === '/api/push/msg' && req.method === 'GET') return send(res, 200, Push.ultima());
+    if (url.pathname === '/api/atendente' && req.method === 'POST') {
+      /* Só para o robô, na própria máquina (mesma trava do /api/avisos). */
+      const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
+      if (!local) return send(res, 404, { error: 'não encontrado' });
+      const m = await readBody(req, 2e4);
+      const reply = await Atendente.atender({ state, save: () => { version = Date.now(); save(); }, push: x => Push.notifyAll(x, true).catch(() => {}) }, m);
+      return send(res, 200, { reply });
+    }
     if (url.pathname === '/api/avisos' && req.method === 'GET') {
       /* Só para o robô, na própria máquina: quem vem de fora passa pelo Caddy, que manda X-Forwarded-For. */
       const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
