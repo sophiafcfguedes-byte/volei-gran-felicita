@@ -320,11 +320,37 @@
   /* Vaquinha ligada = liberado (pagou adiantado); com "desliga em" (AAAA-MM), a liberação acaba no começo daquele mês. */
   const liberadoVaquinha = (p, mk) => !!p.caixinha && (!p.caixinhaAte || (mk || monthKey(Date.now())) < p.caixinhaAte);
   const pagaVaquinha = (p, mk) => !!p && !p.guest && !p.morador && !p.fixed && !liberadoVaquinha(p, mk);
-  const devePagarVaquinha = (p, meta) => !!meta && pagaVaquinha(p, monthKey(meta.startAt)) && meta.id >= VAQUINHA_DESDE;
+  const devePagarVaquinha = (p, meta) => !!meta && !meta.private && pagaVaquinha(p, monthKey(meta.startAt)) && meta.id >= VAQUINHA_DESDE;
   /* Regra de 2027: cadastro novo (tem a data em "desde") que não é morador nem comissão paga por jogo, ou o mês inteiro.
-     porMes: null = valor do mês ainda não definido pela comissão. */
-  const REGRA_NOVOS = { desde: '2027-01-01', porJogo: 5, porMes: null };
+     Mês inteiro = R$ 5 por segunda e quinta do mês, menos R$ 5. Convidado (de qualquer pessoa) paga por jogo.
+     Quarta (jogo fechado) não é cobrada de ninguém. Quem já era cadastrado continua com R$ 5 por mês.
+     Pagamento do mês fica guardado em pag['AAAA-MM']; o de um jogo só, em pag['AAAA-MM-DD']. */
+  const REGRA_NOVOS = { desde: '2027-01-01', porJogo: 5, descontoMes: 5 };
   const cadastroNovo = p => !!(p && p.desde);
+  const diasCobrados = s => (s.settings.schedule || []).filter(g => !g.private).map(g => g.day);
+  function jogosDoMes(s, mk) {
+    const [y, m] = mk.split('-').map(Number), dias = diasCobrados(s);
+    let n = 0;
+    for (let d = 1; d <= new Date(Date.UTC(y, m, 0)).getUTCDate(); d++) if (dias.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay()) && spTs(y, m - 1, d, '12:00') >= PAUSA_ATE) n++;
+    return n;
+  }
+  const valorMes = (s, mk) => Math.max(REGRA_NOVOS.porJogo, jogosDoMes(s, mk) * REGRA_NOVOS.porJogo - REGRA_NOVOS.descontoMes);
+  /* Datas aceitas no comprovante. Jogo: do dia seguinte ao jogo anterior até o dia do jogo (assim o mesmo Pix não vale pra dois jogos).
+     Mês: dos 7 últimos dias do mês anterior até o fim do mês. */
+  function diasPagamento(s, chave) {
+    const [y, m, d] = chave.split('-').map(Number), out = [];
+    if (!d) { for (let t = Date.UTC(y, m - 1, -6); t < Date.UTC(y, m, 1); t += 864e5) out.push(new Date(t).toISOString().slice(0, 10)); return out; }
+    const dias = diasCobrados(s);
+    for (let k = 0; k < 7; k++) { const t = new Date(Date.UTC(y, m - 1, d - k)); if (k && dias.includes(t.getUTCDay())) break; out.unshift(t.toISOString().slice(0, 10)); }
+    return out;
+  }
+  const chaveConvidado = meta => meta.id >= REGRA_NOVOS.desde ? meta.id : monthKey(meta.startAt);
+  /* Pode fazer check-in neste jogo? (pagou, ou não precisa pagar) */
+  function emDia(s, p, meta) {
+    if (!devePagarVaquinha(p, meta)) return true;
+    const mk = monthKey(meta.startAt), conv = k => pagouConvidado(s, p.fullName || p.name, k, p.cpf || '') || pagouConvidado(s, p.name, k, p.cpf || '');
+    return pagou(s, p.id, mk) || pagou(s, p.id, meta.id) || conv(meta.id) || (!cadastroNovo(p) && conv(mk));
+  }
   /* Convidado pagou no mês: pelo nome ou pelo CPF (o CPF fica guardado na primeira vez que ele entra). */
   const pagouConvidado = (s, name, mk, cpf) => {
     const m = (s.pagGuests || {})[mk] || {};
@@ -440,7 +466,7 @@
         if (s.players.filter(x => !x.guest).length >= 300) return fail('O grupo chegou no limite de cadastros. Fale com um admin.');
         let p = s.players.find(x => x.name.toLowerCase() === name.toLowerCase());
         if (p && !p.guest) return fail(`Já tem alguém chamado ${p.name}. Procure na lista, ou use um sobrenome.`);
-        if (p) { p.guest = false; p.gender = a.gender; }
+        if (p) { p.guest = false; p.gender = a.gender; p.desde = now; }
         else { p = { id: newId(s, 'p'), name, gender: a.gender, skill: 2.5, paid: false, guest: false, fixed: false, priv: false, photo: null, freq: 0, desde: now }; s.players.push(p); }
         return { ok: true, id: p.id };
       }
@@ -483,6 +509,7 @@
         if (dup) return fail(`Já existe alguém chamado ${dup.name}.`);
         let p = a.id ? pm[a.id] : null;
         if (p && p.name !== name) s.audit = (s.audit || []).concat({ ts: now, act: 'renomeado', pid: p.id, antes: p.name, name }).slice(-200);
+        if (p && p.guest && !a.guest) p.desde = now;
         if (!p) { p = { id: newId(s, 'p'), photo: null, freq: 0, fixed: false, priv: false, desde: now }; s.players.push(p); }
         Object.assign(p, { name, gender: a.gender || p.gender || '', skill: clampSkill(a.skill), paid: !!a.paid, guest: !!a.guest });
         if (a.age !== undefined) p.age = Math.max(0, Math.min(4, Math.round(Number(a.age) || 0)));
@@ -597,6 +624,7 @@
         s.pag ||= {}; s.pag[mk] ||= {};
         const cur = s.pag[mk][a.pid] || { ts: now };
         s.pag[mk][a.pid] = Object.assign(cur, a.type === 'pagAprovar' ? { st: 'ok', why: '', okTs: now } : { st: 'recusado', why: String(a.why || 'Comprovante recusado pela comissão.').slice(0, 200) });
+        if (a.type === 'pagAprovar' && cadastroNovo(pm[a.pid]) && mk.length === 7 && !(cur.valor >= 5)) cur.valor = valorMes(s, mk);
         if (a.type === 'pagAprovar') lembraPagador(s, [a.pid], cur.pagador);
         return ok;
       }
@@ -630,7 +658,7 @@
         /* Aprovado: quem estava esperando esse comprovante entra na lista do jogo em que foi adicionado. */
         for (const [gid, g] of Object.entries(s.games || {})) {
           const w = (g.guestPend || []).filter(x => fold(x.name) === a.key);
-          if (!w.length) continue;
+          if (!w.length || (String(a.month).length === 10 && gid !== a.month)) continue; /* pagamento de um jogo só vale nele */
           g.guestPend = g.guestPend.filter(x => fold(x.name) !== a.key);
           if (e.st === 'ok') for (const x of w) apply(s, { type: 'addGuest', game: gid, by: x.by, name: x.name, skill: x.skill, cpf: x.cpf, gender: x.gender }, { isAdmin: true, now });
         }
@@ -684,9 +712,9 @@
         }
         if (!admin && p.id !== a.by && !p.guest) return fail('Cada um só marca o próprio nome.');
         const ban = !admin && (s.bans || []).find(b => b.pid === p.id && b.game === meta.id);
-        if (!admin && devePagarVaquinha(p, meta) && !pagou(s, p.id, monthKey(meta.startAt)) && !pagouConvidado(s, p.fullName || p.name, monthKey(meta.startAt), p.cpf || '') && !pagouConvidado(s, p.name, monthKey(meta.startAt), p.cpf || '')) {
-          const e = ((s.pag || {})[monthKey(meta.startAt)] || {})[p.id];
-          return fail(e && e.st === 'pendente' ? 'Seu comprovante aguarda aprovação. Chame a comissão.' : 'Você não fez o pagamento do mês, anexe seu comprovante para fazer seu check-in.');
+        if (!admin && !emDia(s, p, meta)) {
+          const es = [monthKey(meta.startAt), meta.id].map(k => ((s.pag || {})[k] || {})[p.id]);
+          return fail(es.some(e => e && e.st === 'pendente') ? 'Seu comprovante aguarda aprovação. Chame a comissão.' : cadastroNovo(p) ? 'Falta o pagamento deste jogo. Anexe o comprovante do jogo ou do mês inteiro para fazer seu check-in.' : 'Você não fez o pagamento do mês, anexe seu comprovante para fazer seu check-in.');
         }
         if (ban && ban.reason === 'falta') return fail('Você não compareceu da última vez e foi punida, aguarde o próximo dia de jogo.');
         if (ban) return fail(`Você tirou o nome do vôlei de ${DAYS[ban.fromDay].toLowerCase()} depois das ${ban.cutoff}, então está fora deste jogo.`);
@@ -761,21 +789,21 @@
           const b = (s.bans || []).find(x => x.pid === p.id && x.game === meta.id);
           if (b && !admin) return fail(b.reason === 'falta' ? `${p.name} está impedido(a) neste jogo por falta.` : `${p.name} está fora deste jogo por ter desistido depois das ${b.cutoff}.`);
           /* Já tem cadastro: precisa estar em dia com a vaquinha (comprovante dele, vaquinha ligada ou pago como convidado). */
-          if (!admin && devePagarVaquinha(p, meta) && !pagou(s, p.id, monthKey(meta.startAt)) && !pagouConvidado(s, p.name, monthKey(meta.startAt), p.cpf || ''))
-            return fail(`${p.name} ainda não pagou a vaquinha deste mês. Ele(a) precisa anexar o comprovante no app (ou pague como convidado com o comprovante no nome dele).`);
+          if (!admin && !emDia(s, p, meta))
+            return fail(`${p.name} ainda não pagou. Ele(a) precisa anexar o comprovante no app (ou pague como convidado com o comprovante no nome dele).`);
           v.presences.push({ pid: p.id, by: me ? me.id : null, ts: now, asGuest: true });
           log('add', p.id);
           return ok;
         }
         if (!p && name.split(' ').filter(w => w.length >= 2).length < 2) return fail('Coloque nome e sobrenome do convidado.');
         /* Comprovante do convidado em análise: fica guardado e entra na lista sozinho quando um admin aprovar. */
-        const gpe = ((s.pagGuests || {})[monthKey(meta.startAt)] || {})[fold(name)];
-        if (!admin && !p && gpe && gpe.st === 'pendente' && !juHoje(me, now)) {
+        const gk = chaveConvidado(meta), gpe = ((s.pagGuests || {})[gk] || {})[fold(name)];
+        if (!admin && !p && !meta.private && gpe && gpe.st === 'pendente' && !juHoje(me, now)) {
           v.guestPend = (v.guestPend || []).filter(x => fold(x.name) !== fold(name));
           v.guestPend.push({ name, skill: clampSkill(a.skill), cpf: String(a.cpf || '').replace(/\D/g, ''), gender: a.gender, by: me ? me.id : null, ts: now });
           return ok;
         }
-        if (!admin && !juHoje(me, now) && meta.id >= '2026-11-01' && !pagouConvidado(s, name, monthKey(meta.startAt), String(a.cpf || '').replace(/\D/g, ''))) return fail('Anexe o comprovante da vaquinha do convidado (R$ 5,00, com o nome dele e a data deste mês).');
+        if (!admin && !juHoje(me, now) && meta.id >= '2026-11-01' && !meta.private && !pagouConvidado(s, name, gk, String(a.cpf || '').replace(/\D/g, ''))) return fail('Anexe o comprovante do convidado (R$ 5,00 por jogo, no nome dele ou no seu, pago para este jogo).');
         const gcpf = String(a.cpf || '').replace(/\D/g, '');
         if (!gcpf && !(p && p.guest && p.cpf) && !(me && me.morador)) return fail('Coloque o CPF do convidado (é pra liberar a entrada na portaria).');
         if (gcpf && !cpfOk(gcpf)) return fail('CPF do convidado inválido. Confira os números.');
@@ -912,7 +940,7 @@
     const priv = !!(me && me.priv && !me.guest);
     const games = {};
     for (const [id, g] of Object.entries(s.games)) if (!g.meta.private || priv) games[id] = g.guestReq && g.guestReq.length ? Object.assign({}, g, { guestReq: g.guestReq.filter(x => x.by === meId).map(x => ({ id: x.id, name: x.name, by: x.by, ts: x.ts })) }) : g;
-    const players = s.players.map(p => { const q = Object.assign({}, p); q.hasPin = !!p.pin; delete q.skill; delete q.age; delete q.pin; if (p.id !== meId) { delete q.phone; delete q.cpf; delete q.fullName; } if (p.id !== meId) { delete q.morador; delete q.cadastrado; delete q.caixinha; delete q.caixinhaAte; } delete q.fails; delete q.lockUntil; return q; });
+    const players = s.players.map(p => { const q = Object.assign({}, p); q.hasPin = !!p.pin; delete q.skill; delete q.age; delete q.pin; if (p.id !== meId) { delete q.phone; delete q.cpf; delete q.fullName; } if (p.id !== meId) { delete q.desde; delete q.morador; delete q.cadastrado; delete q.caixinha; delete q.caixinhaAte; } delete q.fails; delete q.lockUntil; return q; });
     const settings = Object.assign({}, s.settings, { schedule: (s.settings.schedule || []).filter(g => !g.private || priv) });
     const bans = (s.bans || []).filter(b => (!b.private || priv) && b.pid === meId); // cada um só recebe a própria suspensão
     delete settings.moradores;
@@ -1001,5 +1029,5 @@
     return { games: out };
   }
 
-  return { REGRA_NOVOS, cadastroNovo, pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
+  return { emDia, jogosDoMes, valorMes, diasPagamento, chaveConvidado, REGRA_NOVOS, cadastroNovo, pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
 });

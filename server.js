@@ -180,21 +180,47 @@ http.createServer(async (req, res) => {
       if (dup) return send(res, 200, { ok: false, error: dup.st === 'ok' ? 'Esse comprovante já foi anexado e aprovado.' : 'Esse comprovante já foi anexado, aguarde aprovação.' });
       const now = Date.now(), cur = L.monthKey(now), nxt = L.monthKey(now + 20 * 864e5);
       const mk = [cur, nxt].includes(a.month) ? a.month : cur, [y, m] = mk.split('-').map(Number); /* mês do jogo (pode ser o próximo, no fim do mês) */
-      fs.mkdirSync(path.join(UPLOADS, mk), { recursive: true });
-      /* Convidado: comprovante fica pelo nome dele (vale o mês todo, mesmo o convidado sendo apagado depois do jogo). */
+      const jogo = (state.games[a.game] || {}).meta || L.activeGames(state, now).find(g => !g.private);
+      const eu = state.players.find(x => x.id === pid);
+      /* Cadastro novo: paga um jogo ou o mês inteiro. Confere antes de guardar; comprovante do plano errado volta com explicação. */
+      if (!a.guest && L.cadastroNovo(eu)) {
+        if (!jogo) return send(res, 200, { ok: false, error: 'Não achei o jogo. Recarregue a página.' });
+        if (!L.devePagarVaquinha(eu, jogo)) return send(res, 200, { ok: false, error: 'Você não precisa pagar este jogo.' });
+        const mes = L.monthKey(jogo.startAt), total = L.valorMes(state, mes), noMes = a.plano === 'mes', k = noMes ? mes : jogo.id, brl = v => 'R$ ' + v.toFixed(2).replace('.', ',');
+        if (L.emDia(state, eu, jogo) && !(noMes && !(((state.pag || {})[mes] || {})[pid] || {}).ts)) return send(res, 200, { ok: false, error: 'Esse pagamento já está aprovado.' });
+        const dir = path.join(UPLOADS, k), tmp = path.join(UPLOADS, `tmp-${pid}-${now}.${ext}`);
+        fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(tmp, buf, { mode: 0o600 });
+        let r;
+        try { r = await Comprovante.analisar(tmp, ext, { y: +k.slice(0, 4), m: +k.slice(5, 7) - 1, dias: L.diasPagamento(state, k), min: noMes ? total : L.REGRA_NOVOS.porJogo, nome: [eu.fullName, eu.name, ...L.pagadoresDe(state, [pid])], cpf: eu.cpf }); }
+        catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+        const erro = noMes && r.valor >= 5 && r.valor < total ? `O mês inteiro custa ${brl(total)} e o comprovante é de ${brl(r.valor)}. Para pagar um jogo, escolha "Só este jogo".`
+          : !noMes && r.valor >= total && total > L.REGRA_NOVOS.porJogo ? `Esse comprovante é de ${brl(r.valor)}, o valor do mês. Escolha "Mês inteiro" e anexe de novo.` : '';
+        if (erro) { fs.rmSync(tmp, { force: true }); return send(res, 200, { ok: false, error: erro }); }
+        for (const e of ['pdf', 'png', 'jpg']) fs.rmSync(path.join(dir, pid + '.' + e), { force: true });
+        fs.renameSync(tmp, path.join(dir, pid + '.' + ext));
+        state.pag ||= {}; state.pag[k] ||= {};
+        state.pag[k][pid] = { ts: now, st: r.st, why: r.why || '', ext, valor: r.valor || 0, hash, pagador: r.pagador || '' };
+        version = Date.now(); save();
+        return send(res, 200, { ok: true, st: r.st, why: r.why || '', version: version + ':' + pid, isAdmin: false, now, state: L.publicState(state, false, pid) });
+      }
+      if (a.guest && !jogo) return send(res, 200, { ok: false, error: 'Não achei o jogo. Recarregue a página.' });
+      if (a.guest && jogo.private) return send(res, 200, { ok: false, error: 'Neste jogo o convidado não paga. É só adicionar, sem comprovante.' });
+      const gk = a.guest ? L.chaveConvidado(jogo) : mk; /* convidado paga por jogo */
+      fs.mkdirSync(path.join(UPLOADS, gk), { recursive: true });
+      /* Convidado: comprovante fica pelo nome dele, no jogo que ele pagou. */
       const gName = a.guest ? String(a.guest).replace(/\s+/g, ' ').trim().slice(0, 60) : '';
       const gKey = gName ? gName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') : '';
       if (a.guest && gName.split(' ').filter(w => w.length >= 2).length < 2) return send(res, 200, { ok: false, error: 'Coloque nome e sobrenome do convidado.' });
       const base = gName ? 'g-' + crypto.createHash('sha1').update(gKey).digest('hex').slice(0, 16) : pid;
-      const file = path.join(UPLOADS, mk, base + '.' + ext);
-      for (const e of ['pdf', 'png', 'jpg']) { try { fs.unlinkSync(path.join(UPLOADS, mk, base + '.' + e)); } catch (er) {} }
+      const file = path.join(UPLOADS, gk, base + '.' + ext);
+      for (const e of ['pdf', 'png', 'jpg']) { try { fs.unlinkSync(path.join(UPLOADS, gk, base + '.' + e)); } catch (er) {} }
       fs.writeFileSync(file, buf, { mode: 0o600 });
       if (gName) {
         const bringer = state.players.find(x => x.id === pid);
-        const rg = await Comprovante.analisar(file, ext, { y, m: m - 1, nome: [gName, bringer && bringer.fullName, bringer && bringer.name, ...L.pagadoresDe(state, [pid, 'g:' + gKey])], cpf: [bringer && bringer.cpf] });
-        state.pagGuests ||= {}; state.pagGuests[mk] ||= {};
+        const rg = await Comprovante.analisar(file, ext, { y, m: m - 1, dias: gk.length === 10 ? L.diasPagamento(state, gk) : undefined, nome: [gName, bringer && bringer.fullName, bringer && bringer.name, ...L.pagadoresDe(state, [pid, 'g:' + gKey])], cpf: [bringer && bringer.cpf] });
+        state.pagGuests ||= {}; state.pagGuests[gk] ||= {};
         if (rg.st !== 'ok' && L.juHoje && L.juHoje(bringer, now)) rg.st = 'ok'; /* só 25/11: convidado da Ju vale com qualquer comprovante */
-        state.pagGuests[mk][gKey] = { ts: now, st: rg.st, by: pid, name: gName, valor: rg.valor || 0, hash, pagador: rg.pagador || '' };
+        state.pagGuests[gk][gKey] = { ts: now, st: rg.st, by: pid, name: gName, valor: rg.valor || 0, hash, pagador: rg.pagador || '' };
         version = Date.now(); save();
         return send(res, 200, { ok: rg.st === 'ok', st: rg.st, why: rg.why || '', error: rg.st === 'ok' ? '' : (rg.why || '').replace('Um admin vai conferir.', 'Confira e anexe outro.') });
       }
@@ -233,7 +259,7 @@ http.createServer(async (req, res) => {
       if (!isAdmin(req)) return send(res, 403, 'proibido', 'text/plain');
       const mk = String(url.searchParams.get('month') || ''), gq = url.searchParams.get('guest');
       const pid = gq ? 'g-' + crypto.createHash('sha1').update(String(gq)).digest('hex').slice(0, 16) : String(url.searchParams.get('pid') || '');
-      if (!/^\d{4}-\d{2}$/.test(mk) || !/^[\w-]+$/.test(pid)) return send(res, 400, 'inválido', 'text/plain');
+      if (!/^\d{4}-\d{2}(-\d{2})?$/.test(mk) || !/^[\w-]+$/.test(pid)) return send(res, 400, 'inválido', 'text/plain');
       for (const e of ['pdf', 'png', 'jpg']) {
         const f = path.join(UPLOADS, mk, pid + '.' + e);
         if (fs.existsSync(f)) return send(res, 200, fs.readFileSync(f), e === 'pdf' ? 'application/pdf' : 'image/' + (e === 'png' ? 'png' : 'jpeg'));

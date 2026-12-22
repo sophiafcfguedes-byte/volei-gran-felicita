@@ -497,8 +497,7 @@ function render() {
 function devePagar() {
   const p = me && P(me);
   if (!p || isAdmin || !LG.devePagarVaquinha(p, S.current)) return false;
-  const g = ((RAW.pag || {})[LG.monthKey(S.current ? S.current.startAt : now())] || {})[me];
-  return !(g && g.st === 'ok');
+  return !LG.emDia(RAW, p, S.current);
 }
 
 function renderHeader() {
@@ -531,7 +530,7 @@ async function addGuestFlow() {
     toast('Conferindo o comprovante do convidado…');
     try {
       const data = await fileToData(f);
-      const r = await fetch('api/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: me, auth, type: data.type, data: data.url, guest: name, month: LG.monthKey(S.current ? S.current.startAt : now()) }) }).then(x => x.json());
+      const r = await fetch('api/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: me, auth, type: data.type, data: data.url, guest: name, game: S.current && S.current.id, month: LG.monthKey(S.current ? S.current.startAt : now()) }) }).then(x => x.json());
       if (r.authFail) { toast(r.error, true); return openWho(); }
       if (!r.ok && r.st !== 'pendente') return toast(r.error || 'Não consegui confirmar o comprovante.', true);
       if (r.st === 'pendente') pend = true;
@@ -581,6 +580,7 @@ async function fileToData(f) {
   return { type: 'image/jpeg', url: c.toDataURL('image/jpeg', 0.88) };
 }
 
+let payPlano = 'jogo'; /* cadastro novo: 'jogo' ou 'mes' */
 async function uploadComprovante(f) {
   if (mode !== 'server') return toast('Na demonstração não dá pra anexar.', true);
   if (f.size > 12e6) return toast('Arquivo grande demais.', true);
@@ -595,7 +595,7 @@ async function uploadComprovante(f) {
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       data = c.toDataURL('image/jpeg', 0.88); type = 'image/jpeg';
     }
-    const r = await fetch('api/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: me, auth, type, data, month: LG.monthKey(S.current ? S.current.startAt : now()) }) }).then(x => x.json());
+    const r = await fetch('api/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: me, auth, type, data, plano: payPlano, game: S.current && S.current.id, month: LG.monthKey(S.current ? S.current.startAt : now()) }) }).then(x => x.json());
     if (r.authFail) { toast(r.error, true); return openWho(); }
     if (!r.ok) return toast(r.error || 'Não consegui enviar.', true);
     if (r.state) applyPayload(r);
@@ -676,12 +676,31 @@ function renderLista() {
         ${isAdmin ? `<button class="btn btn-primary btn-sm" data-gok="${r.id}">Aprovar</button><button class="btn btn-danger btn-sm" data-gno="${r.id}">Recusar</button>` : '<span class="ac-st ac-cad">Aguardando</span>'}</div>`).join('')}
     </div>`;
   }
+  /* Cadastro novo: paga só este jogo ou o mês inteiro. */
+  function myPagamento(p, pix) {
+    const c = S.current;
+    if (!c || c.private) return '';
+    const brl = v => 'R$ ' + v.toFixed(2).replace('.', ','), total = LG.valorMes(RAW, mk), n = LG.jogosDoMes(RAW, mk);
+    const eM = ((RAW.pag || {})[mk] || {})[me], eJ = ((RAW.pag || {})[c.id] || {})[me];
+    const ok = LG.emDia(RAW, p, c), e = eM && eM.st === 'pendente' ? eM : eJ || eM, st = ok ? 'ok' : e ? e.st : 'falta', dm = c.id.slice(8) + '/' + c.id.slice(5, 7);
+    const topo = `<div class="sec-h"><h2>Pagamento</h2><span class="ac-st ${PST[st][1]}">${PST[st][0]}</span></div>`;
+    if (ok && eM && eM.st === 'ok') return `<div class="card">${topo}<p class="hint">Mês de ${mesNome} pago. Check-in liberado em todos os jogos do mês.</p></div>`;
+    if (!ok) vaqPopup = '1';
+    const op = (v, t, x) => `<button type="button" data-plano="${v}" aria-pressed="${payPlano === v}">${t}<br><b>${x}</b></button>`;
+    return `<div class="card">${topo}
+      ${ok ? `<p class="hint">Jogo de ${dm} pago. Os próximos jogos são pagos um a um.</p>` : `<p class="hint">Escolha, pague no Pix e anexe o comprovante. O mês de ${mesNome} são ${n} jogos (segundas e quintas) com R$ 5,00 de desconto.</p>
+      <div class="seg" role="group" aria-label="O que você vai pagar">${op('jogo', 'Só este jogo (' + dm + ')', brl(LG.REGRA_NOVOS.porJogo))}${op('mes', 'Mês inteiro', brl(total))}</div>${pix}
+      ${e && e.why ? `<p class="hint">${h(e.why)}</p>` : ''}
+      <label class="btn btn-primary" for="cx-file">${e ? 'Anexar outro comprovante' : 'Anexar comprovante'}</label><input type="file" id="cx-file" accept="image/*,application/pdf" hidden>`}</div>`;
+  }
   function myCaixinha() {
     vaqPopup = '';
     const p = me && P(me);
     const pix = '<button type="button" class="pix-copy" data-copypix="637b5fdd-3f6e-42f9-ae1e-fb2e547281b2"><span class="pix-l">Chave Pix (toque para copiar)</span><span class="pix-k">637b5fdd-3f6e-42f9-ae1e-fb2e547281b2</span></button>';
     if (!p) return `<div class="card"><h2>Vaquinha de ${mesNome}</h2>${pix}<p class="hint">Escolha seu nome lá em cima para anexar o comprovante de <b>R$ 5,00</b>.</p><button class="btn btn-primary" data-act="whoami">Escolher meu nome</button></div>`;
     if (isAdmin || !LG.pagaVaquinha(p, mk)) return '';
+    if (LG.cadastroNovo(p)) return myPagamento(p, pix);
+    if (S.current && S.current.private) return ''; /* quarta não é cobrada */
     const g = pagOf(me), st = g ? g.st : 'falta';
     if (st === 'ok') return `<div class="card"><div class="sec-h"><h2>Vaquinha de ${mesNome}</h2><span class="ac-st ac-ok">Pago</span></div><button type="button" class="pix-copy" data-copypix="637b5fdd-3f6e-42f9-ae1e-fb2e547281b2"><span class="pix-l">Chave Pix (toque para copiar)</span><span class="pix-k">637b5fdd-3f6e-42f9-ae1e-fb2e547281b2</span></button></div>`;
     return `<div class="card"><div class="sec-h"><h2>Vaquinha de ${mesNome}</h2><span class="ac-st ${PST[st][1]}">${PST[st][0]}</span></div>
@@ -724,7 +743,7 @@ ${ultimoJogo()}${myCaixinha()}${myCheckin()}${false ? `<div class="card search">
       <div class="field"><label for="g-name">Nome e sobrenome</label><input type="text" id="g-name" maxlength="40" autocomplete="off" placeholder="Nome e sobrenome"></div>
       <div class="field"><label for="g-skill">Qual o nível do seu convidado, de 0 a 5 (0 = iniciante, 5 = muito bom)?</label><select id="g-skill">${opts(SKILLS, 2.5)}</select></div>
       ${P(me) && P(me).morador ? '' : `<div class="field"><label for="g-cpf">CPF do convidado (obrigatório, pra liberar na portaria)</label><input type="text" id="g-cpf" inputmode="numeric" maxlength="14" autocomplete="off" placeholder="000.000.000-00"></div>`}
-      ${S.current && S.current.id >= '2026-11-01' ? `<button type="button" class="pix-copy" data-copypix="637b5fdd-3f6e-42f9-ae1e-fb2e547281b2"><span class="pix-l">Chave Pix da vaquinha do convidado (toque para copiar)</span><span class="pix-k">637b5fdd-3f6e-42f9-ae1e-fb2e547281b2</span></button><div class="field"><label for="g-file">Comprovante da vaquinha do convidado (R$ 5,00, no nome dele ou no seu)</label><input type="file" id="g-file" accept="image/*,application/pdf"><div class="hint">Se ele já pagou este mês, não precisa anexar de novo.</div></div>` : ''}
+      ${S.current && !S.current.private ? `<button type="button" class="pix-copy" data-copypix="637b5fdd-3f6e-42f9-ae1e-fb2e547281b2"><span class="pix-l">Chave Pix do convidado (toque para copiar)</span><span class="pix-k">637b5fdd-3f6e-42f9-ae1e-fb2e547281b2</span></button><div class="field"><label for="g-file">Comprovante do convidado (R$ 5,00 por jogo, no nome dele ou no seu)</label><input type="file" id="g-file" accept="image/*,application/pdf"><div class="hint">Vale só para este jogo.</div></div>` : ''}
       <button class="btn btn-primary" data-act="addGuest">Adicionar convidado</button></div>` : ''}
     <div class="card"><div class="sec-h"><h2>Confirmados</h2><span class="muted">${D.confirmed.length}/${S.settings.max}</span></div>
       ${D.fixed.length ? `<ul class="conf fx">${D.fixed.map(id => `<li>${avatar(P(id))}<span class="nm">${h(nameOf(P(id)))}</span><span class="by">vaga garantida</span></li>`).join('')}</ul>` : ''}
@@ -744,15 +763,17 @@ ${ultimoJogo()}${myCaixinha()}${myCheckin()}${false ? `<div class="card search">
 /* Admin: comprovantes que o app não conseguiu confirmar sozinho (jogadores e convidados), pra aprovar ou recusar. */
 function comprovantesCard() {
   const mk = LG.monthKey(S.current ? S.current.startAt : now());
-  const pj = Object.entries((RAW.pag || {})[mk] || {}).filter(([pid, e]) => e.st === 'pendente' || e.st === 'recusado');
-  const pg = Object.entries((RAW.pagGuests || {})[mk] || {}).filter(([, e]) => e.st === 'pendente' || e.st === 'recusado');
+  /* Cada comprovante é de um mês (AAAA-MM) ou de um jogo só (AAAA-MM-DD). */
+  const junta = o => Object.entries(o || {}).filter(([k]) => k >= mk).flatMap(([k, m]) => Object.entries(m).filter(([, e]) => e.st === 'pendente' || (e.st === 'recusado' && (k === mk || RAW.games[k]))).map(([id, e]) => [id, e, k]));
+  const pj = junta(RAW.pag), pg = junta(RAW.pagGuests);
+  const de = k => `<span class="by">${k.length === 10 ? 'jogo de ' + k.slice(8) + '/' + k.slice(5, 7) : 'mês ' + k.slice(5) + '/' + k.slice(0, 4)}</span>`;
   if (!pj.length && !pg.length) return `<div class="card"><h2>Admin · Comprovantes em análise</h2><p class="hint">Nenhum comprovante esperando aprovação.</p></div>`;
   const tag = st => st === 'recusado' ? '<span class="ac-st ac-err">Recusado</span>' : '<span class="ac-st ac-cad">Em análise</span>';
   return `<div class="card"><h2>Admin · Comprovantes em análise</h2><p class="hint">O app não conseguiu confirmar sozinho. Veja o comprovante e aprove ou recuse.</p>
-    ${pj.map(([pid, e]) => `<div class="role-row" style="flex-wrap:wrap">${avatar(P(pid))}<span class="nm" style="flex:1">${h(P(pid) ? P(pid).name : '?')}<br><span class="by">${h(e.why || '')}</span></span>${tag(e.st)}
-      <div style="display:flex;gap:8px;width:100%;margin-top:6px"><button class="btn btn-ghost btn-sm" data-vercx="${pid}">Ver</button><button class="btn btn-primary btn-sm" data-pagok="${pid}">Aprovar</button>${e.st !== 'recusado' ? `<button class="btn btn-danger btn-sm" data-pagno="${pid}">Recusar</button>` : ''}</div></div>`).join('')}
-    ${pg.map(([k, e]) => `<div class="role-row" style="flex-wrap:wrap"><span class="nm" style="flex:1">${h(e.name || k)} <span class="by">(convidado de ${h(P(e.by) ? P(e.by).name : '?')})</span></span>${tag(e.st)}
-      <div style="display:flex;gap:8px;width:100%;margin-top:6px"><button class="btn btn-ghost btn-sm" data-vergcx="${h(k)}">Ver</button><button class="btn btn-primary btn-sm" data-gpagok="${h(k)}">Aprovar</button>${e.st !== 'recusado' ? `<button class="btn btn-danger btn-sm" data-gpagno="${h(k)}">Recusar</button>` : ''}</div></div>`).join('')}
+    ${pj.map(([pid, e, k]) => `<div class="role-row" style="flex-wrap:wrap">${avatar(P(pid))}<span class="nm" style="flex:1;min-width:0;white-space:normal">${h(P(pid) ? P(pid).name : '?')} ${de(k)}<br><span class="by">${h(e.why || '')}</span></span>${tag(e.st)}
+      <div style="display:flex;gap:8px;width:100%;margin-top:6px"><button class="btn btn-ghost btn-sm" data-mk="${k}" data-vercx="${pid}">Ver</button><button class="btn btn-primary btn-sm" data-mk="${k}" data-pagok="${pid}">Aprovar</button>${e.st !== 'recusado' ? `<button class="btn btn-danger btn-sm" data-mk="${k}" data-pagno="${pid}">Recusar</button>` : ''}</div></div>`).join('')}
+    ${pg.map(([k, e, mq]) => `<div class="role-row" style="flex-wrap:wrap"><span class="nm" style="flex:1">${h(e.name || k)} <span class="by">(convidado de ${h(P(e.by) ? P(e.by).name : '?')})</span> ${de(mq)}</span>${tag(e.st)}
+      <div style="display:flex;gap:8px;width:100%;margin-top:6px"><button class="btn btn-ghost btn-sm" data-mk="${mq}" data-vergcx="${h(k)}">Ver</button><button class="btn btn-primary btn-sm" data-mk="${mq}" data-gpagok="${h(k)}">Aprovar</button>${e.st !== 'recusado' ? `<button class="btn btn-danger btn-sm" data-mk="${mq}" data-gpagno="${h(k)}">Recusar</button>` : ''}</div></div>`).join('')}
   </div>`;
 }
 
@@ -1133,15 +1154,16 @@ document.addEventListener('click', async e => {
   if (t.dataset.copypix) { const k = t.dataset.copypix; const done = () => toast('Chave Pix copiada!'); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(k).then(done, () => { prompt('Copie a chave Pix:', k); }); else { const ta = document.createElement('textarea'); ta.value = k; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (e) {} ta.remove(); } return; }
   if (t.dataset.rmlist) { const pid = t.dataset.rmlist; return openConfirm(`Tirar ${nameOf(P(pid))} da lista deste jogo? (não conta como desistência)`, 'Tirar', () => act({ type: 'leave', pid }, 'Removido da lista.')); }
   if (t.dataset.rename) { const q = P(t.dataset.rename); const nv = q && prompt('Novo nome de ' + q.name + ':', q.name); if (!nv || nv.trim() === q.name) return; return act(Object.assign({ type: 'savePlayer' }, q, { name: nv.trim() }), 'Nome alterado.'); }
-  if (t.dataset.gpagok || t.dataset.gpagno) return act({ type: 'pagGuestSet', key: t.dataset.gpagok || t.dataset.gpagno, st: t.dataset.gpagok ? 'ok' : 'recusado', month: LG.monthKey(S.current ? S.current.startAt : now()) }, t.dataset.gpagok ? 'Aprovado.' : 'Recusado.');
-  if (t.dataset.vergcx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + LG.monthKey(S.current ? S.current.startAt : now()) + '&guest=' + encodeURIComponent(t.dataset.vergcx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
+  if (t.dataset.gpagok || t.dataset.gpagno) return act({ type: 'pagGuestSet', key: t.dataset.gpagok || t.dataset.gpagno, st: t.dataset.gpagok ? 'ok' : 'recusado', month: t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now()) }, t.dataset.gpagok ? 'Aprovado.' : 'Recusado.');
+  if (t.dataset.vergcx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + (t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now())) + '&guest=' + encodeURIComponent(t.dataset.vergcx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
   if (t.dataset.gok || t.dataset.gno) return act({ type: t.dataset.gok ? 'guestApprove' : 'guestReject', id: t.dataset.gok || t.dataset.gno }, t.dataset.gok ? 'Convidado aprovado e colocado na lista.' : 'Pedido recusado.');
   if (t.dataset.cxanexodel) return act({ type: 'caixaAnexoDel', id: t.dataset.cxanexodel }, 'Comprovante removido.');
   if (t.dataset.cxdel) return act({ type: 'caixaDel', id: t.dataset.cxdel }, 'Apagado.');
   if (t.dataset.caixinha) return act({ type: 'toggleCaixinha', id: t.dataset.caixinha });
-  if (t.dataset.pagok) return act({ type: 'pagAprovar', pid: t.dataset.pagok, month: LG.monthKey(S.current ? S.current.startAt : now()) }, 'Pagamento aprovado.');
-  if (t.dataset.pagno) return act({ type: 'pagRecusar', pid: t.dataset.pagno, month: LG.monthKey(S.current ? S.current.startAt : now()), why: 'Comprovante recusado pela comissão. Anexe outro.' }, 'Comprovante recusado.');
-  if (t.dataset.vercx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + LG.monthKey(S.current ? S.current.startAt : now()) + '&pid=' + encodeURIComponent(t.dataset.vercx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
+  if (t.dataset.plano) { payPlano = t.dataset.plano; return render(); }
+  if (t.dataset.pagok) return act({ type: 'pagAprovar', pid: t.dataset.pagok, month: t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now()) }, 'Pagamento aprovado.');
+  if (t.dataset.pagno) return act({ type: 'pagRecusar', pid: t.dataset.pagno, month: t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now()), why: 'Comprovante recusado pela comissão. Anexe outro.' }, 'Comprovante recusado.');
+  if (t.dataset.vercx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + (t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now())) + '&pid=' + encodeURIComponent(t.dataset.vercx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
   if (t.dataset.unguest) return act({ type: 'leave', pid: t.dataset.unguest }, 'Convidado removido.');
   if (t.dataset.morador) return act({ type: 'toggleMorador', id: t.dataset.morador });
   if (t.dataset.cadastrado) return act({ type: 'toggleCadastrado', id: t.dataset.cadastrado });

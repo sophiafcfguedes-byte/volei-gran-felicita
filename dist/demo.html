@@ -628,11 +628,37 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
   /* Vaquinha ligada = liberado (pagou adiantado); com "desliga em" (AAAA-MM), a liberação acaba no começo daquele mês. */
   const liberadoVaquinha = (p, mk) => !!p.caixinha && (!p.caixinhaAte || (mk || monthKey(Date.now())) < p.caixinhaAte);
   const pagaVaquinha = (p, mk) => !!p && !p.guest && !p.morador && !p.fixed && !liberadoVaquinha(p, mk);
-  const devePagarVaquinha = (p, meta) => !!meta && pagaVaquinha(p, monthKey(meta.startAt)) && meta.id >= VAQUINHA_DESDE;
+  const devePagarVaquinha = (p, meta) => !!meta && !meta.private && pagaVaquinha(p, monthKey(meta.startAt)) && meta.id >= VAQUINHA_DESDE;
   /* Regra de 2027: cadastro novo (tem a data em "desde") que não é morador nem comissão paga por jogo, ou o mês inteiro.
-     porMes: null = valor do mês ainda não definido pela comissão. */
-  const REGRA_NOVOS = { desde: '2027-01-01', porJogo: 5, porMes: null };
+     Mês inteiro = R$ 5 por segunda e quinta do mês, menos R$ 5. Convidado (de qualquer pessoa) paga por jogo.
+     Quarta (jogo fechado) não é cobrada de ninguém. Quem já era cadastrado continua com R$ 5 por mês.
+     Pagamento do mês fica guardado em pag['AAAA-MM']; o de um jogo só, em pag['AAAA-MM-DD']. */
+  const REGRA_NOVOS = { desde: '2027-01-01', porJogo: 5, descontoMes: 5 };
   const cadastroNovo = p => !!(p && p.desde);
+  const diasCobrados = s => (s.settings.schedule || []).filter(g => !g.private).map(g => g.day);
+  function jogosDoMes(s, mk) {
+    const [y, m] = mk.split('-').map(Number), dias = diasCobrados(s);
+    let n = 0;
+    for (let d = 1; d <= new Date(Date.UTC(y, m, 0)).getUTCDate(); d++) if (dias.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay()) && spTs(y, m - 1, d, '12:00') >= PAUSA_ATE) n++;
+    return n;
+  }
+  const valorMes = (s, mk) => Math.max(REGRA_NOVOS.porJogo, jogosDoMes(s, mk) * REGRA_NOVOS.porJogo - REGRA_NOVOS.descontoMes);
+  /* Datas aceitas no comprovante. Jogo: do dia seguinte ao jogo anterior até o dia do jogo (assim o mesmo Pix não vale pra dois jogos).
+     Mês: dos 7 últimos dias do mês anterior até o fim do mês. */
+  function diasPagamento(s, chave) {
+    const [y, m, d] = chave.split('-').map(Number), out = [];
+    if (!d) { for (let t = Date.UTC(y, m - 1, -6); t < Date.UTC(y, m, 1); t += 864e5) out.push(new Date(t).toISOString().slice(0, 10)); return out; }
+    const dias = diasCobrados(s);
+    for (let k = 0; k < 7; k++) { const t = new Date(Date.UTC(y, m - 1, d - k)); if (k && dias.includes(t.getUTCDay())) break; out.unshift(t.toISOString().slice(0, 10)); }
+    return out;
+  }
+  const chaveConvidado = meta => meta.id >= REGRA_NOVOS.desde ? meta.id : monthKey(meta.startAt);
+  /* Pode fazer check-in neste jogo? (pagou, ou não precisa pagar) */
+  function emDia(s, p, meta) {
+    if (!devePagarVaquinha(p, meta)) return true;
+    const mk = monthKey(meta.startAt), conv = k => pagouConvidado(s, p.fullName || p.name, k, p.cpf || '') || pagouConvidado(s, p.name, k, p.cpf || '');
+    return pagou(s, p.id, mk) || pagou(s, p.id, meta.id) || conv(meta.id) || (!cadastroNovo(p) && conv(mk));
+  }
   /* Convidado pagou no mês: pelo nome ou pelo CPF (o CPF fica guardado na primeira vez que ele entra). */
   const pagouConvidado = (s, name, mk, cpf) => {
     const m = (s.pagGuests || {})[mk] || {};
@@ -748,7 +774,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
         if (s.players.filter(x => !x.guest).length >= 300) return fail('O grupo chegou no limite de cadastros. Fale com um admin.');
         let p = s.players.find(x => x.name.toLowerCase() === name.toLowerCase());
         if (p && !p.guest) return fail(`Já tem alguém chamado ${p.name}. Procure na lista, ou use um sobrenome.`);
-        if (p) { p.guest = false; p.gender = a.gender; }
+        if (p) { p.guest = false; p.gender = a.gender; p.desde = now; }
         else { p = { id: newId(s, 'p'), name, gender: a.gender, skill: 2.5, paid: false, guest: false, fixed: false, priv: false, photo: null, freq: 0, desde: now }; s.players.push(p); }
         return { ok: true, id: p.id };
       }
@@ -791,6 +817,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
         if (dup) return fail(`Já existe alguém chamado ${dup.name}.`);
         let p = a.id ? pm[a.id] : null;
         if (p && p.name !== name) s.audit = (s.audit || []).concat({ ts: now, act: 'renomeado', pid: p.id, antes: p.name, name }).slice(-200);
+        if (p && p.guest && !a.guest) p.desde = now;
         if (!p) { p = { id: newId(s, 'p'), photo: null, freq: 0, fixed: false, priv: false, desde: now }; s.players.push(p); }
         Object.assign(p, { name, gender: a.gender || p.gender || '', skill: clampSkill(a.skill), paid: !!a.paid, guest: !!a.guest });
         if (a.age !== undefined) p.age = Math.max(0, Math.min(4, Math.round(Number(a.age) || 0)));
@@ -905,6 +932,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
         s.pag ||= {}; s.pag[mk] ||= {};
         const cur = s.pag[mk][a.pid] || { ts: now };
         s.pag[mk][a.pid] = Object.assign(cur, a.type === 'pagAprovar' ? { st: 'ok', why: '', okTs: now } : { st: 'recusado', why: String(a.why || 'Comprovante recusado pela comissão.').slice(0, 200) });
+        if (a.type === 'pagAprovar' && cadastroNovo(pm[a.pid]) && mk.length === 7 && !(cur.valor >= 5)) cur.valor = valorMes(s, mk);
         if (a.type === 'pagAprovar') lembraPagador(s, [a.pid], cur.pagador);
         return ok;
       }
@@ -938,7 +966,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
         /* Aprovado: quem estava esperando esse comprovante entra na lista do jogo em que foi adicionado. */
         for (const [gid, g] of Object.entries(s.games || {})) {
           const w = (g.guestPend || []).filter(x => fold(x.name) === a.key);
-          if (!w.length) continue;
+          if (!w.length || (String(a.month).length === 10 && gid !== a.month)) continue; /* pagamento de um jogo só vale nele */
           g.guestPend = g.guestPend.filter(x => fold(x.name) !== a.key);
           if (e.st === 'ok') for (const x of w) apply(s, { type: 'addGuest', game: gid, by: x.by, name: x.name, skill: x.skill, cpf: x.cpf, gender: x.gender }, { isAdmin: true, now });
         }
@@ -992,9 +1020,9 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
         }
         if (!admin && p.id !== a.by && !p.guest) return fail('Cada um só marca o próprio nome.');
         const ban = !admin && (s.bans || []).find(b => b.pid === p.id && b.game === meta.id);
-        if (!admin && devePagarVaquinha(p, meta) && !pagou(s, p.id, monthKey(meta.startAt)) && !pagouConvidado(s, p.fullName || p.name, monthKey(meta.startAt), p.cpf || '') && !pagouConvidado(s, p.name, monthKey(meta.startAt), p.cpf || '')) {
-          const e = ((s.pag || {})[monthKey(meta.startAt)] || {})[p.id];
-          return fail(e && e.st === 'pendente' ? 'Seu comprovante aguarda aprovação. Chame a comissão.' : 'Você não fez o pagamento do mês, anexe seu comprovante para fazer seu check-in.');
+        if (!admin && !emDia(s, p, meta)) {
+          const es = [monthKey(meta.startAt), meta.id].map(k => ((s.pag || {})[k] || {})[p.id]);
+          return fail(es.some(e => e && e.st === 'pendente') ? 'Seu comprovante aguarda aprovação. Chame a comissão.' : cadastroNovo(p) ? 'Falta o pagamento deste jogo. Anexe o comprovante do jogo ou do mês inteiro para fazer seu check-in.' : 'Você não fez o pagamento do mês, anexe seu comprovante para fazer seu check-in.');
         }
         if (ban && ban.reason === 'falta') return fail('Você não compareceu da última vez e foi punida, aguarde o próximo dia de jogo.');
         if (ban) return fail(`Você tirou o nome do vôlei de ${DAYS[ban.fromDay].toLowerCase()} depois das ${ban.cutoff}, então está fora deste jogo.`);
@@ -1069,21 +1097,21 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
           const b = (s.bans || []).find(x => x.pid === p.id && x.game === meta.id);
           if (b && !admin) return fail(b.reason === 'falta' ? `${p.name} está impedido(a) neste jogo por falta.` : `${p.name} está fora deste jogo por ter desistido depois das ${b.cutoff}.`);
           /* Já tem cadastro: precisa estar em dia com a vaquinha (comprovante dele, vaquinha ligada ou pago como convidado). */
-          if (!admin && devePagarVaquinha(p, meta) && !pagou(s, p.id, monthKey(meta.startAt)) && !pagouConvidado(s, p.name, monthKey(meta.startAt), p.cpf || ''))
-            return fail(`${p.name} ainda não pagou a vaquinha deste mês. Ele(a) precisa anexar o comprovante no app (ou pague como convidado com o comprovante no nome dele).`);
+          if (!admin && !emDia(s, p, meta))
+            return fail(`${p.name} ainda não pagou. Ele(a) precisa anexar o comprovante no app (ou pague como convidado com o comprovante no nome dele).`);
           v.presences.push({ pid: p.id, by: me ? me.id : null, ts: now, asGuest: true });
           log('add', p.id);
           return ok;
         }
         if (!p && name.split(' ').filter(w => w.length >= 2).length < 2) return fail('Coloque nome e sobrenome do convidado.');
         /* Comprovante do convidado em análise: fica guardado e entra na lista sozinho quando um admin aprovar. */
-        const gpe = ((s.pagGuests || {})[monthKey(meta.startAt)] || {})[fold(name)];
-        if (!admin && !p && gpe && gpe.st === 'pendente' && !juHoje(me, now)) {
+        const gk = chaveConvidado(meta), gpe = ((s.pagGuests || {})[gk] || {})[fold(name)];
+        if (!admin && !p && !meta.private && gpe && gpe.st === 'pendente' && !juHoje(me, now)) {
           v.guestPend = (v.guestPend || []).filter(x => fold(x.name) !== fold(name));
           v.guestPend.push({ name, skill: clampSkill(a.skill), cpf: String(a.cpf || '').replace(/\D/g, ''), gender: a.gender, by: me ? me.id : null, ts: now });
           return ok;
         }
-        if (!admin && !juHoje(me, now) && meta.id >= '2026-11-01' && !pagouConvidado(s, name, monthKey(meta.startAt), String(a.cpf || '').replace(/\D/g, ''))) return fail('Anexe o comprovante da vaquinha do convidado (R$ 5,00, com o nome dele e a data deste mês).');
+        if (!admin && !juHoje(me, now) && meta.id >= '2026-11-01' && !meta.private && !pagouConvidado(s, name, gk, String(a.cpf || '').replace(/\D/g, ''))) return fail('Anexe o comprovante do convidado (R$ 5,00 por jogo, no nome dele ou no seu, pago para este jogo).');
         const gcpf = String(a.cpf || '').replace(/\D/g, '');
         if (!gcpf && !(p && p.guest && p.cpf) && !(me && me.morador)) return fail('Coloque o CPF do convidado (é pra liberar a entrada na portaria).');
         if (gcpf && !cpfOk(gcpf)) return fail('CPF do convidado inválido. Confira os números.');
@@ -1220,7 +1248,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
     const priv = !!(me && me.priv && !me.guest);
     const games = {};
     for (const [id, g] of Object.entries(s.games)) if (!g.meta.private || priv) games[id] = g.guestReq && g.guestReq.length ? Object.assign({}, g, { guestReq: g.guestReq.filter(x => x.by === meId).map(x => ({ id: x.id, name: x.name, by: x.by, ts: x.ts })) }) : g;
-    const players = s.players.map(p => { const q = Object.assign({}, p); q.hasPin = !!p.pin; delete q.skill; delete q.age; delete q.pin; if (p.id !== meId) { delete q.phone; delete q.cpf; delete q.fullName; } if (p.id !== meId) { delete q.morador; delete q.cadastrado; delete q.caixinha; delete q.caixinhaAte; } delete q.fails; delete q.lockUntil; return q; });
+    const players = s.players.map(p => { const q = Object.assign({}, p); q.hasPin = !!p.pin; delete q.skill; delete q.age; delete q.pin; if (p.id !== meId) { delete q.phone; delete q.cpf; delete q.fullName; } if (p.id !== meId) { delete q.desde; delete q.morador; delete q.cadastrado; delete q.caixinha; delete q.caixinhaAte; } delete q.fails; delete q.lockUntil; return q; });
     const settings = Object.assign({}, s.settings, { schedule: (s.settings.schedule || []).filter(g => !g.private || priv) });
     const bans = (s.bans || []).filter(b => (!b.private || priv) && b.pid === meId); // cada um só recebe a própria suspensão
     delete settings.moradores;
@@ -1309,7 +1337,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; 
     return { games: out };
   }
 
-  return { REGRA_NOVOS, cadastroNovo, pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
+  return { emDia, jogosDoMes, valorMes, diasPagamento, chaveConvidado, REGRA_NOVOS, cadastroNovo, pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
 });
 
 </script>
@@ -1504,8 +1532,7 @@ function render() {
 function devePagar() {
   const p = me && P(me);
   if (!p || isAdmin || !LG.devePagarVaquinha(p, S.current)) return false;
-  const g = ((RAW.pag || {})[LG.monthKey(S.current ? S.current.startAt : now())] || {})[me];
-  return !(g && g.st === 'ok');
+  return !LG.emDia(RAW, p, S.current);
 }
 
 function renderHeader() {
@@ -1538,7 +1565,7 @@ async function addGuestFlow() {
     toast('Conferindo o comprovante do convidado…');
     try {
       const data = await fileToData(f);
-      const r = await fetch('api/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: me, auth, type: data.type, data: data.url, guest: name, month: LG.monthKey(S.current ? S.current.startAt : now()) }) }).then(x => x.json());
+      const r = await fetch('api/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: me, auth, type: data.type, data: data.url, guest: name, game: S.current && S.current.id, month: LG.monthKey(S.current ? S.current.startAt : now()) }) }).then(x => x.json());
       if (r.authFail) { toast(r.error, true); return openWho(); }
       if (!r.ok && r.st !== 'pendente') return toast(r.error || 'Não consegui confirmar o comprovante.', true);
       if (r.st === 'pendente') pend = true;
@@ -1588,6 +1615,7 @@ async function fileToData(f) {
   return { type: 'image/jpeg', url: c.toDataURL('image/jpeg', 0.88) };
 }
 
+let payPlano = 'jogo'; /* cadastro novo: 'jogo' ou 'mes' */
 async function uploadComprovante(f) {
   if (mode !== 'server') return toast('Na demonstração não dá pra anexar.', true);
   if (f.size > 12e6) return toast('Arquivo grande demais.', true);
@@ -1602,7 +1630,7 @@ async function uploadComprovante(f) {
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       data = c.toDataURL('image/jpeg', 0.88); type = 'image/jpeg';
     }
-    const r = await fetch('api/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: me, auth, type, data, month: LG.monthKey(S.current ? S.current.startAt : now()) }) }).then(x => x.json());
+    const r = await fetch('api/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: me, auth, type, data, plano: payPlano, game: S.current && S.current.id, month: LG.monthKey(S.current ? S.current.startAt : now()) }) }).then(x => x.json());
     if (r.authFail) { toast(r.error, true); return openWho(); }
     if (!r.ok) return toast(r.error || 'Não consegui enviar.', true);
     if (r.state) applyPayload(r);
@@ -1683,12 +1711,31 @@ function renderLista() {
         ${isAdmin ? `<button class="btn btn-primary btn-sm" data-gok="${r.id}">Aprovar</button><button class="btn btn-danger btn-sm" data-gno="${r.id}">Recusar</button>` : '<span class="ac-st ac-cad">Aguardando</span>'}</div>`).join('')}
     </div>`;
   }
+  /* Cadastro novo: paga só este jogo ou o mês inteiro. */
+  function myPagamento(p, pix) {
+    const c = S.current;
+    if (!c || c.private) return '';
+    const brl = v => 'R$ ' + v.toFixed(2).replace('.', ','), total = LG.valorMes(RAW, mk), n = LG.jogosDoMes(RAW, mk);
+    const eM = ((RAW.pag || {})[mk] || {})[me], eJ = ((RAW.pag || {})[c.id] || {})[me];
+    const ok = LG.emDia(RAW, p, c), e = eM && eM.st === 'pendente' ? eM : eJ || eM, st = ok ? 'ok' : e ? e.st : 'falta', dm = c.id.slice(8) + '/' + c.id.slice(5, 7);
+    const topo = `<div class="sec-h"><h2>Pagamento</h2><span class="ac-st ${PST[st][1]}">${PST[st][0]}</span></div>`;
+    if (ok && eM && eM.st === 'ok') return `<div class="card">${topo}<p class="hint">Mês de ${mesNome} pago. Check-in liberado em todos os jogos do mês.</p></div>`;
+    if (!ok) vaqPopup = '1';
+    const op = (v, t, x) => `<button type="button" data-plano="${v}" aria-pressed="${payPlano === v}">${t}<br><b>${x}</b></button>`;
+    return `<div class="card">${topo}
+      ${ok ? `<p class="hint">Jogo de ${dm} pago. Os próximos jogos são pagos um a um.</p>` : `<p class="hint">Escolha, pague no Pix e anexe o comprovante. O mês de ${mesNome} são ${n} jogos (segundas e quintas) com R$ 5,00 de desconto.</p>
+      <div class="seg" role="group" aria-label="O que você vai pagar">${op('jogo', 'Só este jogo (' + dm + ')', brl(LG.REGRA_NOVOS.porJogo))}${op('mes', 'Mês inteiro', brl(total))}</div>${pix}
+      ${e && e.why ? `<p class="hint">${h(e.why)}</p>` : ''}
+      <label class="btn btn-primary" for="cx-file">${e ? 'Anexar outro comprovante' : 'Anexar comprovante'}</label><input type="file" id="cx-file" accept="image/*,application/pdf" hidden>`}</div>`;
+  }
   function myCaixinha() {
     vaqPopup = '';
     const p = me && P(me);
     const pix = '<button type="button" class="pix-copy" data-copypix="637b5fdd-3f6e-42f9-ae1e-fb2e547281b2"><span class="pix-l">Chave Pix (toque para copiar)</span><span class="pix-k">637b5fdd-3f6e-42f9-ae1e-fb2e547281b2</span></button>';
     if (!p) return `<div class="card"><h2>Vaquinha de ${mesNome}</h2>${pix}<p class="hint">Escolha seu nome lá em cima para anexar o comprovante de <b>R$ 5,00</b>.</p><button class="btn btn-primary" data-act="whoami">Escolher meu nome</button></div>`;
     if (isAdmin || !LG.pagaVaquinha(p, mk)) return '';
+    if (LG.cadastroNovo(p)) return myPagamento(p, pix);
+    if (S.current && S.current.private) return ''; /* quarta não é cobrada */
     const g = pagOf(me), st = g ? g.st : 'falta';
     if (st === 'ok') return `<div class="card"><div class="sec-h"><h2>Vaquinha de ${mesNome}</h2><span class="ac-st ac-ok">Pago</span></div><button type="button" class="pix-copy" data-copypix="637b5fdd-3f6e-42f9-ae1e-fb2e547281b2"><span class="pix-l">Chave Pix (toque para copiar)</span><span class="pix-k">637b5fdd-3f6e-42f9-ae1e-fb2e547281b2</span></button></div>`;
     return `<div class="card"><div class="sec-h"><h2>Vaquinha de ${mesNome}</h2><span class="ac-st ${PST[st][1]}">${PST[st][0]}</span></div>
@@ -1731,7 +1778,7 @@ ${ultimoJogo()}${myCaixinha()}${myCheckin()}${false ? `<div class="card search">
       <div class="field"><label for="g-name">Nome e sobrenome</label><input type="text" id="g-name" maxlength="40" autocomplete="off" placeholder="Nome e sobrenome"></div>
       <div class="field"><label for="g-skill">Qual o nível do seu convidado, de 0 a 5 (0 = iniciante, 5 = muito bom)?</label><select id="g-skill">${opts(SKILLS, 2.5)}</select></div>
       ${P(me) && P(me).morador ? '' : `<div class="field"><label for="g-cpf">CPF do convidado (obrigatório, pra liberar na portaria)</label><input type="text" id="g-cpf" inputmode="numeric" maxlength="14" autocomplete="off" placeholder="000.000.000-00"></div>`}
-      ${S.current && S.current.id >= '2026-11-01' ? `<button type="button" class="pix-copy" data-copypix="637b5fdd-3f6e-42f9-ae1e-fb2e547281b2"><span class="pix-l">Chave Pix da vaquinha do convidado (toque para copiar)</span><span class="pix-k">637b5fdd-3f6e-42f9-ae1e-fb2e547281b2</span></button><div class="field"><label for="g-file">Comprovante da vaquinha do convidado (R$ 5,00, no nome dele ou no seu)</label><input type="file" id="g-file" accept="image/*,application/pdf"><div class="hint">Se ele já pagou este mês, não precisa anexar de novo.</div></div>` : ''}
+      ${S.current && !S.current.private ? `<button type="button" class="pix-copy" data-copypix="637b5fdd-3f6e-42f9-ae1e-fb2e547281b2"><span class="pix-l">Chave Pix do convidado (toque para copiar)</span><span class="pix-k">637b5fdd-3f6e-42f9-ae1e-fb2e547281b2</span></button><div class="field"><label for="g-file">Comprovante do convidado (R$ 5,00 por jogo, no nome dele ou no seu)</label><input type="file" id="g-file" accept="image/*,application/pdf"><div class="hint">Vale só para este jogo.</div></div>` : ''}
       <button class="btn btn-primary" data-act="addGuest">Adicionar convidado</button></div>` : ''}
     <div class="card"><div class="sec-h"><h2>Confirmados</h2><span class="muted">${D.confirmed.length}/${S.settings.max}</span></div>
       ${D.fixed.length ? `<ul class="conf fx">${D.fixed.map(id => `<li>${avatar(P(id))}<span class="nm">${h(nameOf(P(id)))}</span><span class="by">vaga garantida</span></li>`).join('')}</ul>` : ''}
@@ -1751,15 +1798,17 @@ ${ultimoJogo()}${myCaixinha()}${myCheckin()}${false ? `<div class="card search">
 /* Admin: comprovantes que o app não conseguiu confirmar sozinho (jogadores e convidados), pra aprovar ou recusar. */
 function comprovantesCard() {
   const mk = LG.monthKey(S.current ? S.current.startAt : now());
-  const pj = Object.entries((RAW.pag || {})[mk] || {}).filter(([pid, e]) => e.st === 'pendente' || e.st === 'recusado');
-  const pg = Object.entries((RAW.pagGuests || {})[mk] || {}).filter(([, e]) => e.st === 'pendente' || e.st === 'recusado');
+  /* Cada comprovante é de um mês (AAAA-MM) ou de um jogo só (AAAA-MM-DD). */
+  const junta = o => Object.entries(o || {}).filter(([k]) => k >= mk).flatMap(([k, m]) => Object.entries(m).filter(([, e]) => e.st === 'pendente' || (e.st === 'recusado' && (k === mk || RAW.games[k]))).map(([id, e]) => [id, e, k]));
+  const pj = junta(RAW.pag), pg = junta(RAW.pagGuests);
+  const de = k => `<span class="by">${k.length === 10 ? 'jogo de ' + k.slice(8) + '/' + k.slice(5, 7) : 'mês ' + k.slice(5) + '/' + k.slice(0, 4)}</span>`;
   if (!pj.length && !pg.length) return `<div class="card"><h2>Admin · Comprovantes em análise</h2><p class="hint">Nenhum comprovante esperando aprovação.</p></div>`;
   const tag = st => st === 'recusado' ? '<span class="ac-st ac-err">Recusado</span>' : '<span class="ac-st ac-cad">Em análise</span>';
   return `<div class="card"><h2>Admin · Comprovantes em análise</h2><p class="hint">O app não conseguiu confirmar sozinho. Veja o comprovante e aprove ou recuse.</p>
-    ${pj.map(([pid, e]) => `<div class="role-row" style="flex-wrap:wrap">${avatar(P(pid))}<span class="nm" style="flex:1">${h(P(pid) ? P(pid).name : '?')}<br><span class="by">${h(e.why || '')}</span></span>${tag(e.st)}
-      <div style="display:flex;gap:8px;width:100%;margin-top:6px"><button class="btn btn-ghost btn-sm" data-vercx="${pid}">Ver</button><button class="btn btn-primary btn-sm" data-pagok="${pid}">Aprovar</button>${e.st !== 'recusado' ? `<button class="btn btn-danger btn-sm" data-pagno="${pid}">Recusar</button>` : ''}</div></div>`).join('')}
-    ${pg.map(([k, e]) => `<div class="role-row" style="flex-wrap:wrap"><span class="nm" style="flex:1">${h(e.name || k)} <span class="by">(convidado de ${h(P(e.by) ? P(e.by).name : '?')})</span></span>${tag(e.st)}
-      <div style="display:flex;gap:8px;width:100%;margin-top:6px"><button class="btn btn-ghost btn-sm" data-vergcx="${h(k)}">Ver</button><button class="btn btn-primary btn-sm" data-gpagok="${h(k)}">Aprovar</button>${e.st !== 'recusado' ? `<button class="btn btn-danger btn-sm" data-gpagno="${h(k)}">Recusar</button>` : ''}</div></div>`).join('')}
+    ${pj.map(([pid, e, k]) => `<div class="role-row" style="flex-wrap:wrap">${avatar(P(pid))}<span class="nm" style="flex:1;min-width:0;white-space:normal">${h(P(pid) ? P(pid).name : '?')} ${de(k)}<br><span class="by">${h(e.why || '')}</span></span>${tag(e.st)}
+      <div style="display:flex;gap:8px;width:100%;margin-top:6px"><button class="btn btn-ghost btn-sm" data-mk="${k}" data-vercx="${pid}">Ver</button><button class="btn btn-primary btn-sm" data-mk="${k}" data-pagok="${pid}">Aprovar</button>${e.st !== 'recusado' ? `<button class="btn btn-danger btn-sm" data-mk="${k}" data-pagno="${pid}">Recusar</button>` : ''}</div></div>`).join('')}
+    ${pg.map(([k, e, mq]) => `<div class="role-row" style="flex-wrap:wrap"><span class="nm" style="flex:1">${h(e.name || k)} <span class="by">(convidado de ${h(P(e.by) ? P(e.by).name : '?')})</span> ${de(mq)}</span>${tag(e.st)}
+      <div style="display:flex;gap:8px;width:100%;margin-top:6px"><button class="btn btn-ghost btn-sm" data-mk="${mq}" data-vergcx="${h(k)}">Ver</button><button class="btn btn-primary btn-sm" data-mk="${mq}" data-gpagok="${h(k)}">Aprovar</button>${e.st !== 'recusado' ? `<button class="btn btn-danger btn-sm" data-mk="${mq}" data-gpagno="${h(k)}">Recusar</button>` : ''}</div></div>`).join('')}
   </div>`;
 }
 
@@ -2140,15 +2189,16 @@ document.addEventListener('click', async e => {
   if (t.dataset.copypix) { const k = t.dataset.copypix; const done = () => toast('Chave Pix copiada!'); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(k).then(done, () => { prompt('Copie a chave Pix:', k); }); else { const ta = document.createElement('textarea'); ta.value = k; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (e) {} ta.remove(); } return; }
   if (t.dataset.rmlist) { const pid = t.dataset.rmlist; return openConfirm(`Tirar ${nameOf(P(pid))} da lista deste jogo? (não conta como desistência)`, 'Tirar', () => act({ type: 'leave', pid }, 'Removido da lista.')); }
   if (t.dataset.rename) { const q = P(t.dataset.rename); const nv = q && prompt('Novo nome de ' + q.name + ':', q.name); if (!nv || nv.trim() === q.name) return; return act(Object.assign({ type: 'savePlayer' }, q, { name: nv.trim() }), 'Nome alterado.'); }
-  if (t.dataset.gpagok || t.dataset.gpagno) return act({ type: 'pagGuestSet', key: t.dataset.gpagok || t.dataset.gpagno, st: t.dataset.gpagok ? 'ok' : 'recusado', month: LG.monthKey(S.current ? S.current.startAt : now()) }, t.dataset.gpagok ? 'Aprovado.' : 'Recusado.');
-  if (t.dataset.vergcx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + LG.monthKey(S.current ? S.current.startAt : now()) + '&guest=' + encodeURIComponent(t.dataset.vergcx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
+  if (t.dataset.gpagok || t.dataset.gpagno) return act({ type: 'pagGuestSet', key: t.dataset.gpagok || t.dataset.gpagno, st: t.dataset.gpagok ? 'ok' : 'recusado', month: t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now()) }, t.dataset.gpagok ? 'Aprovado.' : 'Recusado.');
+  if (t.dataset.vergcx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + (t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now())) + '&guest=' + encodeURIComponent(t.dataset.vergcx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
   if (t.dataset.gok || t.dataset.gno) return act({ type: t.dataset.gok ? 'guestApprove' : 'guestReject', id: t.dataset.gok || t.dataset.gno }, t.dataset.gok ? 'Convidado aprovado e colocado na lista.' : 'Pedido recusado.');
   if (t.dataset.cxanexodel) return act({ type: 'caixaAnexoDel', id: t.dataset.cxanexodel }, 'Comprovante removido.');
   if (t.dataset.cxdel) return act({ type: 'caixaDel', id: t.dataset.cxdel }, 'Apagado.');
   if (t.dataset.caixinha) return act({ type: 'toggleCaixinha', id: t.dataset.caixinha });
-  if (t.dataset.pagok) return act({ type: 'pagAprovar', pid: t.dataset.pagok, month: LG.monthKey(S.current ? S.current.startAt : now()) }, 'Pagamento aprovado.');
-  if (t.dataset.pagno) return act({ type: 'pagRecusar', pid: t.dataset.pagno, month: LG.monthKey(S.current ? S.current.startAt : now()), why: 'Comprovante recusado pela comissão. Anexe outro.' }, 'Comprovante recusado.');
-  if (t.dataset.vercx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + LG.monthKey(S.current ? S.current.startAt : now()) + '&pid=' + encodeURIComponent(t.dataset.vercx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
+  if (t.dataset.plano) { payPlano = t.dataset.plano; return render(); }
+  if (t.dataset.pagok) return act({ type: 'pagAprovar', pid: t.dataset.pagok, month: t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now()) }, 'Pagamento aprovado.');
+  if (t.dataset.pagno) return act({ type: 'pagRecusar', pid: t.dataset.pagno, month: t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now()), why: 'Comprovante recusado pela comissão. Anexe outro.' }, 'Comprovante recusado.');
+  if (t.dataset.vercx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + (t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now())) + '&pid=' + encodeURIComponent(t.dataset.vercx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
   if (t.dataset.unguest) return act({ type: 'leave', pid: t.dataset.unguest }, 'Convidado removido.');
   if (t.dataset.morador) return act({ type: 'toggleMorador', id: t.dataset.morador });
   if (t.dataset.cadastrado) return act({ type: 'toggleCadastrado', id: t.dataset.cadastrado });
