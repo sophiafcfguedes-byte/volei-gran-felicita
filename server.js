@@ -279,7 +279,7 @@ http.createServer(async (req, res) => {
       if (!local) return send(res, 404, { error: 'não encontrado' });
       const m = await readBody(req, 2e4);
       const reply = await Atendente.atender({ state, save: () => { version = Date.now(); save(); }, push: x => Push.notifyAll(x, true).catch(() => {}) }, m);
-      return send(res, 200, { reply });
+      return send(res, 200, { reply, motivo: m.motivo });
     }
     if (url.pathname === '/api/avisos' && req.method === 'GET') {
       /* Só para o robô, na própria máquina: quem vem de fora passa pelo Caddy, que manda X-Forwarded-For. */

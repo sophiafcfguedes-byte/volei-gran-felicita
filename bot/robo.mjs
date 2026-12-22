@@ -253,8 +253,13 @@ async function atdResponde(jid) {
   const b = atd.buf.get(jid); atd.buf.delete(jid);
   if (!b || (atd.pausa.get(jid) || 0) > Date.now()) return;
   try {
+    // O WhatsApp às vezes manda só um código (@lid) no lugar do número: pergunta à biblioteca qual é o número.
+    if (!b.phone && jid.endsWith('@lid')) { try { b.phone = String((await sock.signalRepository?.lidMapping?.getPNForLID?.(jid)) || '').split('@')[0].split(':')[0]; } catch (e) {} }
+    const quem = b.phone ? 'final ' + b.phone.slice(-4) : 'número escondido pelo WhatsApp';
+    log(`Mensagem privada recebida (${quem}).`);
     const r = await fetch(AVISOS.appUrl + '/api/atendente', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat: jid, phone: b.phone, name: b.name, text: b.textos.filter(Boolean).join('\n').slice(0, 4000) }) });
-    const { reply } = await r.json();
+    const { reply, motivo } = await r.json();
+    if (!reply) log(`Sem resposta (${quem}): ${motivo || 'motivo desconhecido, HTTP ' + r.status}.`);
     if (!reply || (atd.pausa.get(jid) || 0) > Date.now()) return;
     const sent = await sock.sendMessage(jid, { text: reply });
     if (sent?.key?.id) { atd.meus.add(sent.key.id); if (atd.meus.size > 500) atd.meus.delete(atd.meus.values().next().value); }
@@ -270,7 +275,7 @@ function atdChegou({ messages, type }) {
     if (Date.now() / 1000 - Number(m.messageTimestamp || 0) > 900) continue; // mensagem velha
     const texto = atdTexto(m.message);
     if (texto === null) continue;
-    if (k.fromMe) { if (!atd.meus.has(k.id)) { atd.pausa.set(jid, Date.now() + 2 * 3600e3); clearTimeout(atd.buf.get(jid)?.timer); atd.buf.delete(jid); } continue; }
+    if (k.fromMe) { if (!atd.meus.has(k.id)) { log('Alguém respondeu pelo celular do vôlei: atendente quieto 2 h nessa conversa.'); atd.pausa.set(jid, Date.now() + 2 * 3600e3); clearTimeout(atd.buf.get(jid)?.timer); atd.buf.delete(jid); } continue; }
     const pn = [jid, k.remoteJidAlt, k.senderPn].find((x) => String(x || '').endsWith('@s.whatsapp.net')) || (contacts[jid]?.alt || []).find((x) => String(x).endsWith('@s.whatsapp.net')) || '';
     const b = atd.buf.get(jid) || { textos: [] };
     b.textos.push(texto); b.name = m.pushName || ''; b.phone = String(pn).split('@')[0].split(':')[0];
