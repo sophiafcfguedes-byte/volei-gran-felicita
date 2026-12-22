@@ -240,7 +240,8 @@ setInterval(() => avisosTick().catch((e) => logErr('avisos:', e.message)), 30_00
 // ---------- avisos do app (fim) ----------
 
 // ---------- atendente (início) ----------
-const atd = { sock: null, buf: new Map(), pausa: new Map(), meus: new Set() };
+const ATD_QUIETO = Number(process.env.ATD_QUIETO) || 10 * 60_000; // sem resposta por 10 min: pergunta se pode encerrar
+const atd = { fim: new Map(), sock: null, buf: new Map(), pausa: new Map(), meus: new Set() };
 function atdTexto(m) {
   for (let i = 0; i < 4 && m; i++) { const w = m.ephemeralMessage || m.viewOnceMessage || m.viewOnceMessageV2 || m.deviceSentMessage || m.documentWithCaptionMessage; if (!w) break; m = w.message; }
   if (!m) return null;
@@ -248,6 +249,21 @@ function atdTexto(m) {
   const t = m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || m.documentMessage?.caption;
   if (t || foto) return [foto, t].filter(Boolean).join(' ');
   return m.audioMessage || m.videoMessage ? '' : null; // reação, figurinha etc.: ignora
+}
+async function atdEnvia(jid, text) {
+  const sent = await sock.sendMessage(jid, { text });
+  if (sent?.key?.id) { atd.meus.add(sent.key.id); if (atd.meus.size > 500) atd.meus.delete(atd.meus.values().next().value); }
+  try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {}
+}
+function atdPara(jid) { clearTimeout(atd.fim.get(jid)); atd.fim.delete(jid); }
+async function atdEncerra(jid, b) {
+  atd.fim.delete(jid);
+  if (!connected || (atd.pausa.get(jid) || 0) > Date.now()) return;
+  try {
+    const r = await fetch(AVISOS.appUrl + '/api/atendente', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat: jid, phone: b.phone, name: b.name, evento: 'inatividade' }) });
+    const { reply } = await r.json();
+    if (reply && !atd.buf.has(jid)) { await atdEnvia(jid, reply); log('Perguntou se pode encerrar uma conversa.'); }
+  } catch (e) { logErr('atendente:', e.message); }
 }
 async function atdResponde(jid) {
   const b = atd.buf.get(jid); atd.buf.delete(jid);
@@ -261,9 +277,8 @@ async function atdResponde(jid) {
     const { reply, motivo } = await r.json();
     if (!reply) log(`Sem resposta (${quem}): ${motivo || 'motivo desconhecido, HTTP ' + r.status}.`);
     if (!reply || (atd.pausa.get(jid) || 0) > Date.now()) return;
-    const sent = await sock.sendMessage(jid, { text: reply });
-    if (sent?.key?.id) { atd.meus.add(sent.key.id); if (atd.meus.size > 500) atd.meus.delete(atd.meus.values().next().value); }
-    try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {}
+    await atdEnvia(jid, reply);
+    atdPara(jid); if (!atd.buf.has(jid)) atd.fim.set(jid, setTimeout(() => atdEncerra(jid, b), ATD_QUIETO));
     log('Atendente respondeu uma conversa.');
   } catch (e) { logErr('atendente:', e.message); }
 }
@@ -275,9 +290,10 @@ function atdChegou({ messages, type }) {
     if (Date.now() / 1000 - Number(m.messageTimestamp || 0) > 900) continue; // mensagem velha
     const texto = atdTexto(m.message);
     if (texto === null) continue;
-    if (k.fromMe) { if (!atd.meus.has(k.id)) { log('Alguém respondeu pelo celular do vôlei: atendente quieto 2 h nessa conversa.'); atd.pausa.set(jid, Date.now() + 2 * 3600e3); clearTimeout(atd.buf.get(jid)?.timer); atd.buf.delete(jid); } continue; }
+    if (k.fromMe) { if (!atd.meus.has(k.id)) { atdPara(jid); log('Alguém respondeu pelo celular do vôlei: atendente quieto 2 h nessa conversa.'); atd.pausa.set(jid, Date.now() + 2 * 3600e3); clearTimeout(atd.buf.get(jid)?.timer); atd.buf.delete(jid); } continue; }
     const pn = [jid, k.remoteJidAlt, k.senderPn].find((x) => String(x || '').endsWith('@s.whatsapp.net')) || (contacts[jid]?.alt || []).find((x) => String(x).endsWith('@s.whatsapp.net')) || '';
     const b = atd.buf.get(jid) || { textos: [] };
+    atdPara(jid);
     b.textos.push(texto); b.name = m.pushName || ''; b.phone = String(pn).split('@')[0].split(':')[0];
     clearTimeout(b.timer); b.timer = setTimeout(() => atdResponde(jid), 4000); // espera a pessoa terminar de escrever
     atd.buf.set(jid, b);
