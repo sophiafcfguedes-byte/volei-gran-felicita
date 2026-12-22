@@ -255,6 +255,16 @@ async function atdEnvia(jid, text) {
   if (sent?.key?.id) { atd.meus.add(sent.key.id); if (atd.meus.size > 500) atd.meus.delete(atd.meus.values().next().value); }
   try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {}
 }
+// A Felice não resolveu: manda no WhatsApp da comissão. Confere o número antes (tem conta brasileira sem o 9).
+async function atdAvisa(a) {
+  try {
+    const tel = a.phone.length <= 11 ? '55' + a.phone : a.phone;
+    let l = []; try { l = (await sock.onWhatsApp(tel)) || []; } catch (e) {}
+    if (l.length && !l.some((x) => x.exists)) return logErr(`o celular de ${a.nome} no app não tem WhatsApp.`);
+    await atdEnvia(l.find((x) => x.exists)?.jid || tel + '@s.whatsapp.net', a.text);
+    log(`Comissão avisada no WhatsApp: ${a.nome}.`);
+  } catch (e) { logErr(`não consegui avisar ${a.nome}:`, e.message); }
+}
 function atdPara(jid) { clearTimeout(atd.fim.get(jid)); atd.fim.delete(jid); }
 async function atdEncerra(jid, b) {
   atd.fim.delete(jid);
@@ -274,7 +284,8 @@ async function atdResponde(jid) {
     const quem = b.phone ? 'final ' + b.phone.slice(-4) : 'número escondido pelo WhatsApp';
     log(`Mensagem privada recebida (${quem}).`);
     const r = await fetch(AVISOS.appUrl + '/api/atendente', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat: jid, phone: b.phone, name: b.name, text: b.textos.filter(Boolean).join('\n').slice(0, 4000) }) });
-    const { reply, motivo } = await r.json();
+    const { reply, motivo, avisos } = await r.json();
+    for (const a of avisos || []) atdAvisa(a);
     if (!reply) log(`Sem resposta (${quem}): ${motivo || 'motivo desconhecido, HTTP ' + r.status}.`);
     if (!reply || (atd.pausa.get(jid) || 0) > Date.now()) return;
     await atdEnvia(jid, reply);

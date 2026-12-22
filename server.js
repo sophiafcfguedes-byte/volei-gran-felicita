@@ -278,8 +278,10 @@ http.createServer(async (req, res) => {
       const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
       if (!local) return send(res, 404, { error: 'não encontrado' });
       const m = await readBody(req, 2e4);
+      if (m.evento === 'status') return send(res, 200, { comissao: Atendente.statusComissao(state) });
+      delete m.avisos;
       const reply = await Atendente.atender({ state, save: () => { version = Date.now(); save(); }, push: x => Push.notifyAll(x, true).catch(() => {}) }, m);
-      return send(res, 200, { reply, motivo: m.motivo });
+      return send(res, 200, { reply, motivo: m.motivo, avisos: m.avisos });
     }
     if (url.pathname === '/api/avisos' && req.method === 'GET') {
       /* Só para o robô, na própria máquina: quem vem de fora passa pelo Caddy, que manda X-Forwarded-For. */

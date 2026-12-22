@@ -32,7 +32,7 @@ Os textos das regras são montados pela função `fatos()` a cada mensagem, lend
 - Cadastro novo entra sempre sem a quarta. Perguntar só o nome; se já existir, UM sobrenome. Sobrenome igual = já tem cadastro; diferente = cadastra.
 - Senha: 3 últimos números do CPF + 1 letra.
 - Pagamento de cadastro novo: R$ 5 por jogo, na véspera; ou o mês inteiro = R$ 5 x (segundas + quintas do mês) - R$ 5. Convidado: R$ 5 por jogo. Quarta não é cobrada. Morador e comissão não pagam. Cadastro antigo: R$ 5 por mês.
-- Chamar a comissão só em último caso.
+- Chamar a comissão só em último caso. A Felice manda WhatsApp para Sophia e Fábio (`AVISAR` em `lib/atendente.js`), no celular salvo no cadastro deles no app.
 
 ## Não faça
 1. Não reescreva arquivos inteiros. Mostre só o trecho a trocar, dizendo o arquivo, o texto antigo e o novo.
