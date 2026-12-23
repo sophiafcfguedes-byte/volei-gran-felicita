@@ -157,7 +157,7 @@ async function avisosTick() {
       // Grupo achado pelo nome entre os grupos em que o robô está (ignora acento, emoji e espaços).
       const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
       try { const all = await sock.groupFetchAllParticipating(); const alvo = norm(m.group.slice(5)); const g = Object.values(all).find((x) => norm(x.subject) === alvo); groupId = g && g.id; } catch (e) { logErr('Não consegui listar os grupos:', e.message); }
-      if (!groupId) { logErr('Grupo não encontrado: ' + m.group.slice(5)); continue; }
+      if (!groupId) { state.avisos[m.key] = Date.now(); saveState(); logErr('Grupo não encontrado: ' + m.group.slice(5)); continue; } // marca pra não ficar religando
     }
     if (!groupId || state.avisos[m.key]) continue;
     state.avisos[m.key] = Date.now(); saveState();
