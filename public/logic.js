@@ -11,7 +11,7 @@
   const SETTINGS_VERSION = 8;
   const ADMIN_ONLY = new Set(['caixaAnexoDel', 
     'bulkAdd', 'savePlayer', 'deletePlayer', 'togglePaid', 'toggleFixed', 'togglePriv', 'settings', 'schedule',
-    'pagAprovar', 'pagRecusar', 'toggleCaixinha', 'vaquinhaAte', 'caixaAdd', 'caixaDel', 'caixaSaldo', 'pagGuestSet', 'guestApprove', 'guestReject', 'punir', 'draw', 'role', 'toggleMorador', 'toggleCadastrado', 'acessoNow', 'setPin', 'bulkPins', 'genPins', 'lockNow', 'unlock', 'unban', 'resetFreq', 'resetPaid', 'deleteSuggestion'
+    'pagAprovar', 'pagRecusar', 'toggleCaixinha', 'vaquinhaAte', 'caixaAdd', 'caixaDel', 'caixaSaldo', 'pagGuestSet', 'guestApprove', 'guestReject', 'punir', 'draw', 'role', 'toggleMorador', 'toggleCadastrado', 'toggleNovo', 'acessoNow', 'setPin', 'bulkPins', 'genPins', 'lockNow', 'unlock', 'unban', 'resetFreq', 'resetPaid', 'deleteSuggestion'
   ]);
   const GAME_ACTIONS = new Set(['join', 'leave', 'addGuest', 'guestApprove', 'guestReject', 'draw', 'role', 'resetPresences']);
 
@@ -557,6 +557,7 @@
         p.cpf = d; p.fullName = d ? full : '';
         return ok;
       }
+      case 'toggleNovo': { const p = pm[a.id]; if (p && !p.guest) { if (p.desde) delete p.desde; else p.desde = now; } return ok; } /* cadastro novo (paga por jogo) ou antigo (R$ 5 por mês) */
       case 'toggleMorador': { const p = pm[a.id]; if (p && !p.guest) { p.morador = !p.morador; if (p.morador) p.cadastrado = false; } return ok; }
       case 'toggleCadastrado': { const p = pm[a.id]; if (p && !p.guest) { p.cadastrado = !p.cadastrado; if (p.cadastrado) p.morador = false; } return ok; }
       case 'churrasSet': {
@@ -947,7 +948,7 @@
     const priv = !!(me && me.priv && !me.guest);
     const games = {};
     for (const [id, g] of Object.entries(s.games)) if (!g.meta.private || priv) games[id] = g.guestReq && g.guestReq.length ? Object.assign({}, g, { guestReq: g.guestReq.filter(x => x.by === meId).map(x => ({ id: x.id, name: x.name, by: x.by, ts: x.ts })) }) : g;
-    const players = s.players.map(p => { const q = Object.assign({}, p); q.hasPin = !!p.pin; delete q.skill; delete q.age; delete q.pin; if (p.id !== meId) { delete q.phone; delete q.cpf; delete q.fullName; } if (p.id !== meId) { delete q.desde; delete q.morador; delete q.cadastrado; delete q.caixinha; delete q.caixinhaAte; } delete q.fails; delete q.lockUntil; return q; });
+    const players = s.players.map(p => { const q = Object.assign({}, p); q.hasPin = !!p.pin; delete q.skill; delete q.age; delete q.pin; if (p.id !== meId) { delete q.phone; delete q.cpf; delete q.fullName; } if (p.id !== meId && !isAdmin) { delete q.desde; } if (p.id !== meId) { delete q.morador; delete q.cadastrado; delete q.caixinha; delete q.caixinhaAte; } delete q.fails; delete q.lockUntil; return q; });
     const settings = Object.assign({}, s.settings, { schedule: (s.settings.schedule || []).filter(g => !g.private || priv) });
     const bans = (s.bans || []).filter(b => (!b.private || priv) && b.pid === meId); // cada um só recebe a própria suspensão
     delete settings.moradores;

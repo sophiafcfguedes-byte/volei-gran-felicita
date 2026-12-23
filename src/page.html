@@ -1018,6 +1018,7 @@ function renderMais() {
       <div>${players.map(q => `<div class="adm-player">${avatar(q)}<span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap"><b>${h(nameOf(q))}</b>${q.guest ? '' : `<button class="link" data-rename="${q.id}" style="white-space:nowrap">✏️ editar nome</button>`}</span>
         <div class="ctrls"><select data-edit="${q.id}" data-field="skill" aria-label="Nível de ${h(q.name)}">${opts(SKILLS, q.skill)}</select>
           <select data-edit="${q.id}" data-field="age" aria-label="Faixa etária de ${h(q.name)}">${opts(AGES, q.age || 0)}</select>
+          ${q.guest || q.morador || q.fixed ? '' : `<button class="tog setter" aria-pressed="${!!q.desde}" data-novo="${q.id}" title="Marcado: cadastro novo, paga R$ 5 por jogo. Desmarcado: antigo, R$ 5 por mês">cadastro novo</button>`}
           ${q.guest || q.morador || q.fixed ? '' : `<button class="tog setter" aria-pressed="${!!q.caixinha}" data-caixinha="${q.id}" title="Marcado: já pagou, check-in liberado sem comprovante">vaquinha</button>${q.caixinha ? `<label class="by" style="display:inline-flex;gap:4px;align-items:center">desliga em <input type="month" data-vqate="${q.id}" value="${h(q.caixinhaAte || '')}" style="min-height:30px;padding:2px 6px"></label>` : ''}`}
           ${q.guest ? '' : `<button class="tog setter" aria-pressed="${!!q.fixed}" data-fixed="${q.id}">comissão</button><button class="tog setter" aria-pressed="${!!q.priv}" data-priv="${q.id}" title="Vê e faz check-in nos jogos fechados">${ICON.ball}${h(privLabel())}</button>`}
           <button class="btn btn-danger btn-sm" data-del="${q.id}" data-confirm>Excluir</button></div>
@@ -1165,6 +1166,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.pagno) return act({ type: 'pagRecusar', pid: t.dataset.pagno, month: t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now()), why: 'Comprovante recusado pela comissão. Anexe outro.' }, 'Comprovante recusado.');
   if (t.dataset.vercx) { const w = window.open('', '_blank'); fetch('api/comprovante?month=' + (t.dataset.mk || LG.monthKey(S.current ? S.current.startAt : now())) + '&pid=' + encodeURIComponent(t.dataset.vercx), { headers: { 'x-admin-token': token } }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); if (w) w.location = u; else location.href = u; }).catch(() => { if (w) w.close(); toast('Não achei o comprovante.', true); }); return; }
   if (t.dataset.unguest) return act({ type: 'leave', pid: t.dataset.unguest }, 'Convidado removido.');
+  if (t.dataset.novo) return act({ type: 'toggleNovo', id: t.dataset.novo });
   if (t.dataset.morador) return act({ type: 'toggleMorador', id: t.dataset.morador });
   if (t.dataset.cadastrado) return act({ type: 'toggleCadastrado', id: t.dataset.cadastrado });
   if (t.dataset.chdel) { chRead(); chDraft.conv.splice(+t.dataset.chdel, 1); return render(); }
