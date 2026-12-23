@@ -307,7 +307,7 @@ async function atdResponde(jid) {
   } catch (e) { logErr('atendente:', e.message); }
 }
 function atdChegou({ messages, type }) {
-  if (type !== 'notify') return;
+  if (type !== 'notify' && type !== 'append') return; // 'append' = chegou enquanto o robô estava desligado
   for (const m of messages || []) {
     const k = m.key || {}, jid = k.remoteJid || '';
     if (!/@(s\.whatsapp\.net|lid)$/.test(jid)) continue; // só conversa privada
