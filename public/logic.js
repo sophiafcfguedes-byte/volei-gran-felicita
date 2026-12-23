@@ -349,7 +349,20 @@
   function emDia(s, p, meta) {
     if (!devePagarVaquinha(p, meta)) return true;
     const mk = monthKey(meta.startAt), conv = k => pagouConvidado(s, p.fullName || p.name, k, p.cpf || '') || pagouConvidado(s, p.name, k, p.cpf || '');
-    return pagou(s, p.id, mk) || pagou(s, p.id, meta.id) || conv(meta.id) || (!cadastroNovo(p) && conv(mk));
+    return pagou(s, p.id, mk) || pagou(s, p.id, meta.id) || conv(meta.id) || (!cadastroNovo(p) && conv(mk)) || (cadastroNovo(p) && creditoJogos(s, p.id, meta.id) > 0);
+  }
+  /* Cadastro novo que pagou mais de R$ 5 num comprovante de jogo: cada R$ 5 vale um jogo, e o que sobra fica pros próximos.
+     Crédito = soma de (valor ÷ 5) dos comprovantes de jogo aprovados − jogos já usados (jogos em que a pessoa entrou na lista, antes deste). */
+  function creditoJogos(s, pid, ateId) {
+    let cred = 0;
+    for (const [k, m] of Object.entries(s.pag || {})) { const e = m && m[pid]; if (k.length === 10 && e && e.st === 'ok') cred += Math.max(1, Math.floor((Number(e.valor) || 5) / REGRA_NOVOS.porJogo)); }
+    if (!cred) return 0;
+    const usados = new Set();
+    for (const h of s.history || []) if (h.id >= REGRA_NOVOS.desde && h.id < ateId && !h.private && (h.confirmed || []).includes(pid)) usados.add(h.id);
+    for (const g of Object.values(s.games || {})) if (g.meta.id >= REGRA_NOVOS.desde && g.meta.id < ateId && !g.meta.private && (g.presences || []).some(x => x.pid === pid)) usados.add(g.meta.id);
+    /* jogo pago no mês inteiro não gasta crédito */
+    for (const id of [...usados]) if (pagou(s, pid, monthKey(Date.parse(id + 'T12:00:00-03:00')))) usados.delete(id);
+    return cred - usados.size;
   }
   /* Convidado pagou no mês: pelo nome ou pelo CPF (o CPF fica guardado na primeira vez que ele entra). */
   const pagouConvidado = (s, name, mk, cpf) => {
@@ -1037,5 +1050,5 @@
     return { games: out, extras: agendadas(now) };
   }
 
-  return { emDia, jogosDoMes, valorMes, diasPagamento, chaveConvidado, REGRA_NOVOS, cadastroNovo, pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
+  return { creditoJogos, emDia, jogosDoMes, valorMes, diasPagamento, chaveConvidado, REGRA_NOVOS, cadastroNovo, pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };
 });

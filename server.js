@@ -194,7 +194,7 @@ http.createServer(async (req, res) => {
         try { r = await Comprovante.analisar(tmp, ext, { y: +k.slice(0, 4), m: +k.slice(5, 7) - 1, dias: L.diasPagamento(state, k), min: noMes ? total : L.REGRA_NOVOS.porJogo, nome: [eu.fullName, eu.name, ...L.pagadoresDe(state, [pid])], cpf: eu.cpf }); }
         catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
         const erro = noMes && r.valor >= 5 && r.valor < total ? `O mês inteiro custa ${brl(total)} e o comprovante é de ${brl(r.valor)}. Para pagar um jogo, escolha "Só este jogo".`
-          : !noMes && r.valor >= total && total > L.REGRA_NOVOS.porJogo ? `Esse comprovante é de ${brl(r.valor)}, o valor do mês. Escolha "Mês inteiro" e anexe de novo.` : '';
+          : ''; /* jogo com mais de R$ 5: o que sobra vira crédito pros próximos jogos */
         if (erro) { fs.rmSync(tmp, { force: true }); return send(res, 200, { ok: false, error: erro }); }
         for (const e of ['pdf', 'png', 'jpg']) fs.rmSync(path.join(dir, pid + '.' + e), { force: true });
         fs.renameSync(tmp, path.join(dir, pid + '.' + ext));
