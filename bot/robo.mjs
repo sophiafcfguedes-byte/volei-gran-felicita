@@ -234,6 +234,19 @@ async function avisosTick() {
     try { await sock.sendMessage(groupId, { text: g.teams.text }); try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {} log('Times enviados (' + g.id + ').'); }
     catch (e) { logErr('Não consegui mandar os times:', e.message); }
   }
+  // Mensagens agendadas (Natal, Ano Novo, recados): uma vez por grupo. Grupo pelo apelido (principal/quarta) ou pelo nome ("nome:...").
+  for (const m of data.extras || []) {
+    if (state.avisos[m.key]) continue;
+    let groupId = rt[m.group]?.groupId;
+    if (!groupId && String(m.group).startsWith('nome:')) {
+      const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+      try { const all = await sock.groupFetchAllParticipating(); const alvo = norm(m.group.slice(5)); const g = Object.values(all).find((x) => norm(x.subject) === alvo); groupId = g && g.id; } catch (e) { logErr('Não consegui listar os grupos:', e.message); }
+    }
+    state.avisos[m.key] = Date.now(); saveState();
+    if (!groupId) { logErr('Grupo não encontrado: ' + m.group); continue; }
+    try { await sock.sendMessage(groupId, { text: m.text }); try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {} log('Mensagem agendada enviada (' + m.key + ').'); }
+    catch (e) { logErr('Não consegui mandar a mensagem agendada:', e.message); }
+  }
   for (const k of Object.keys(state.avisos)) if (Date.now() - state.avisos[k] > 10 * 864e5) { delete state.avisos[k]; delete state.avisoMsgs[k]; delete state.tagged[k]; }
 }
 setInterval(() => avisosTick().catch((e) => logErr('avisos:', e.message)), 30_000);
