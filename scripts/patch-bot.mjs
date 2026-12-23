@@ -150,6 +150,14 @@ async function avisosTick() {
     try { await sock.sendMessage(groupId, { text: g.teams.text }); try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {} log('Times enviados (' + g.id + ').'); }
     catch (e) { logErr('Não consegui mandar os times:', e.message); }
   }
+  // Mensagens agendadas (Natal, Ano Novo...): uma vez por grupo.
+  for (const m of data.extras || []) {
+    const groupId = rt[m.group]?.groupId;
+    if (!groupId || state.avisos[m.key]) continue;
+    state.avisos[m.key] = Date.now(); saveState();
+    try { await sock.sendMessage(groupId, { text: m.text }); try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {} log('Mensagem agendada enviada (' + m.key + ').'); }
+    catch (e) { logErr('Não consegui mandar a mensagem agendada:', e.message); }
+  }
   for (const k of Object.keys(state.avisos)) if (Date.now() - state.avisos[k] > 10 * 864e5) { delete state.avisos[k]; delete state.avisoMsgs[k]; delete state.tagged[k]; }
 }
 setInterval(() => avisosTick().catch((e) => logErr('avisos:', e.message)), 30_000);

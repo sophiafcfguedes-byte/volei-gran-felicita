@@ -368,6 +368,12 @@
   };
   /* Férias: app e robô parados até 02/01/2027. */
   const PAUSA_ATE = Date.parse('2027-01-02T00:00:00-03:00');
+  /* Mensagens agendadas da Felice: saem nos grupos (principal e quarta) no horário, mesmo nas férias. */
+  const AGENDADAS = [
+    { key: 'msg:natal2026', at: Date.parse('2026-12-25T00:00:00-03:00'), text: `🎅🏐 Ho ho ho, galera! É a Felice na área!\nO ano está acabando e eu vim dar um abraço virtual e desejar um Feliz Natal maravilhoso para todos vocês!\nMuito obrigada por esse 2026 cheio de jogão, bola fora, ponto épico e muita parceria. Que o Natal de vocês seja leve, feliz e cheio de coisas boas! ✨\nDescansem bastante, porque em 2027 a quadra já vai estar esperando a gente! 🥂🎉` },
+    { key: 'msg:anonovo2027', at: Date.parse('2027-01-01T00:00:00-03:00'), text: `🎆🏐 Feliz Ano Novo, galera! Aqui é a Felice!\nQue 2027 traga muita saúde, realizações e jogões para todos nós! 🥂✨\nE não esqueçam: amanhã vamos contar algumas novidades e mudanças que a comissão preparou para deixar o nosso vôlei cada vez melhor! Fiquem ligados! 😉` }
+  ];
+  const agendadas = now => AGENDADAS.filter(m => now >= m.at && now < m.at + 12 * 3600e3).flatMap(m => ['principal', 'quarta'].map(g => ({ key: m.key + ':' + g, group: g, text: m.text })));
   const pausado = now => (now || Date.now()) < PAUSA_ATE;
   const pagadoresDe = (s, keys) => keys.flatMap(k => ((s.pagadores || {})[k] || []));
   const pagou = (s, pid, mk) => !!(s.pag && s.pag[mk] && s.pag[mk][pid] && s.pag[mk][pid].st === 'ok');
@@ -984,7 +990,7 @@
   const quartaCancelada = (v, d) => !!(v && v.current && v.frozen && d.confirmed.length < MIN_QUARTA);
   function avisos(s, now) {
     now = now || Date.now();
-    if (pausado(now)) return []; /* férias: robô não manda nada */
+    if (pausado(now)) return { games: [], extras: agendadas(now) }; /* férias: só as mensagens agendadas */
     const pm = playerMap(s), out = [];
     for (const g of Object.values(s.games).sort((a, b) => a.meta.startAt - b.meta.startAt)) {
       const nm = id => (pm[id] ? pm[id].name : '?'); /* no grupo: só o nome, sem quem convidou */
@@ -1026,7 +1032,7 @@
         .map(p => ({ key: g.meta.id + ':cpf:' + p.id, pid: p.id, name: p.name, fullName: p.fullName || '', phone: p.phone || '' })) : [];
       out.push({ semCpf, aberto, cancel, vagas, teams, promos, id: g.meta.id, group: g.meta.private ? 'quarta' : 'principal', day: g.meta.day, count: d.confirmed.length, max: g.meta.max, full: d.confirmed.length >= g.meta.max || (!!g.meta.private && !!g.frozen && d.confirmed.length >= MIN_QUARTA), /* quarta: às 17h com 12+ a lista vai pro grupo */ text: lines.join('\n') });
     }
-    return { games: out };
+    return { games: out, extras: agendadas(now) };
   }
 
   return { emDia, jogosDoMes, valorMes, diasPagamento, chaveConvidado, REGRA_NOVOS, cadastroNovo, pausado, PAUSA_ATE, pagadoresDe, juHoje, quartaCancelada, pagaVaquinha, devePagarVaquinha, monthKey, teamName, labelIn, avisos, normPin, nextInSeries, resumo, DAYS, DAYS_SHORT, MONTHS, initialState, normalize, activeGames, view, gameTitle, gameWhen, derive, apply, lockInfo, drawTeams, publicState, ADMIN_ONLY };

@@ -22,6 +22,7 @@ const log = m => console.log(new Date().toLocaleString('pt-BR', { timeZone: 'Ame
     if (g.aberto && !sent[g.aberto.key]) pend.push(g.aberto.key);
     for (const p of g.semCpf || []) if (!sent[p.key]) pend.push(p.key);
   }
+  for (const m of data.extras || []) if (!sent[m.key]) pend.push(m.key);
   let mark = {}; try { mark = JSON.parse(fs.readFileSync(MARK, 'utf8')); } catch (e) {}
   const active = sh('systemctl is-active volei-bot') === 'active', now = Date.now();
   if (pend.length) {
